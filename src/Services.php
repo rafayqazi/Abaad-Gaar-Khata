@@ -1,0 +1,604 @@
+<?php
+declare(strict_types=1);
+
+final class Services
+{
+    public static function indexBy(array $rows, string $key = 'id'): array
+    {
+        $map = [];
+        foreach ($rows as $row) {
+            $map[(string)($row[$key] ?? '')] = $row;
+        }
+        return $map;
+    }
+
+    public static function getProductStockKg(string|int $productId): float
+    {
+        $pid = (string)$productId;
+        $product = CsvStore::find('products', $pid);
+        $stock = $product ? (float)($product['opening_stock_kg'] ?? 0) : 0.0;
+        foreach (CsvStore::read('inventory_movements') as $m) {
+            if ((string)($m['product_id'] ?? '') !== $pid) {
+                continue;
+            }
+            $kg = (float)($m['kg'] ?? 0);
+            if (($m['movement_type'] ?? '') === 'in') {
+                $stock += $kg;
+            } elseif (($m['movement_type'] ?? '') === 'out') {
+                $stock -= $kg;
+            }
+        }
+        return round($stock, 2);
+    }
+
+    public static function getInventorySummary(string $category = 'flour', ?array $range = null): array
+    {
+        $products = array_values(array_filter(
+            CsvStore::read('products'),
+            fn($p) => ($p['category'] ?? 'flour') === $category
+        ));
+        $movements = array_values(array_filter(
+            CsvStore::read('inventory_movements'),
+            fn($m) => ($m['inventory_type'] ?? 'flour') === $category
+        ));
+
+        $totalIn = 0.0;
+        $totalOut = 0.0;
+        $filteredMovements = [];
+        foreach ($movements as $m) {
+            $inRange = $range === null || inDateRange((string)($m['movement_at'] ?? ''), $range);
+            if ($inRange) {
+                $filteredMovements[] = $m;
+                $kg = (float)($m['kg'] ?? 0);
+                if (($m['movement_type'] ?? '') === 'in') {
+                    $totalIn += $kg;
+                } elseif (($m['movement_type'] ?? '') === 'out') {
+                    $totalOut += $kg;
+                }
+            }
+        }
+
+        $totalStock = 0.0;
+        $stockValue = 0.0;
+        foreach ($products as &$p) {
+            $stock = self::getProductStockKg($p['id']);
+            $p['current_stock_kg'] = $stock;
+            $totalStock += $stock;
+            $rate = (float)($p['purchase_rate'] ?? 0);
+            $stockValue += ($stock / KG_PER_MANN) * $rate;
+        }
+        unset($p);
+
+        return [
+            'products' => $products,
+            'movements' => array_reverse($filteredMovements),
+            'total_stock_kg' => round($totalStock, 2),
+            'total_in_kg' => round($totalIn, 2),
+            'total_out_kg' => round($totalOut, 2),
+            'stock_value' => round($stockValue, 2),
+        ];
+    }
+
+    public static function getAllSupplierStats(): array
+    {
+        $suppliers = CsvStore::read('suppliers');
+        $purchases = CsvStore::read('purchase_invoices');
+        $ganaSuppliers = CsvStore::read('gana_purchase_suppliers');
+        $payments = CsvStore::read('payments');
+
+        $stats = [];
+        foreach ($suppliers as $s) {
+            $id = (string)$s['id'];
+            $opening = (float)($s['opening_balance'] ?? 0);
+            $purchaseTotal = 0.0;
+            $paidTotal = 0.0;
+
+            foreach ($purchases as $p) {
+                if ((string)($p['supplier_id'] ?? '') === $id) {
+                    $purchaseTotal += (float)($p['net_payable'] ?? 0);
+                    $paidTotal += (float)($p['paid_amount'] ?? 0);
+                }
+            }
+            foreach ($ganaSuppliers as $gs) {
+                if ((string)($gs['supplier_id'] ?? '') === $id) {
+                    $purchaseTotal += (float)($gs['amount'] ?? 0);
+                    $paidTotal += (float)($gs['paid_amount'] ?? 0);
+                }
+            }
+            foreach ($payments as $pay) {
+                if (($pay['party_type'] ?? '') === 'supplier' && (string)($pay['party_id'] ?? '') === $id && ($pay['reference_type'] ?? '') === 'settlement') {
+                    $paidTotal += (float)($pay['amount'] ?? 0);
+                }
+            }
+
+            $balance = $opening + $purchaseTotal - $paidTotal;
+            $stats[$id] = [
+                'supplier' => $s,
+                'opening' => $opening,
+                'purchase_total' => round($purchaseTotal, 2),
+                'paid_total' => round($paidTotal, 2),
+                'balance' => round($balance, 2),
+            ];
+        }
+        return $stats;
+    }
+
+    public static function getAllVehicleStats(): array
+    {
+        $vehicles = CsvStore::read('vehicles');
+        $purchases = CsvStore::read('purchase_invoices');
+        $ganaPurchases = CsvStore::read('gana_purchases');
+        $payments = CsvStore::read('payments');
+
+        $stats = [];
+        foreach ($vehicles as $v) {
+            $id = (string)$v['id'];
+            $trips = 0;
+            $totalKg = 0.0;
+            $rentTotal = 0.0;
+            $paidTotal = 0.0;
+
+            foreach ($purchases as $p) {
+                if ((string)($p['vehicle_id'] ?? '') === $id) {
+                    $trips++;
+                    $totalKg += (float)($p['gross_kg'] ?? 0);
+                    $rentTotal += (float)($p['transport_rent'] ?? 0);
+                }
+            }
+            foreach ($ganaPurchases as $gp) {
+                if ((string)($gp['vehicle_id'] ?? '') === $id) {
+                    $trips++;
+                    $totalKg += (float)($gp['total_gross_kg'] ?? 0);
+                    $rentTotal += (float)($gp['transport_rent'] ?? 0);
+                }
+            }
+            foreach ($payments as $pay) {
+                if (($pay['party_type'] ?? '') === 'vehicle' && (string)($pay['party_id'] ?? '') === $id) {
+                    $paidTotal += (float)($pay['amount'] ?? 0);
+                }
+            }
+
+            $stats[$id] = [
+                'vehicle' => $v,
+                'trips' => $trips,
+                'total_kg' => round($totalKg, 2),
+                'rent_total' => round($rentTotal, 2),
+                'paid_total' => round($paidTotal, 2),
+                'balance' => round($rentTotal - $paidTotal, 2),
+            ];
+        }
+        return $stats;
+    }
+
+    public static function getAllCustomerStats(): array
+    {
+        $customers = CsvStore::read('customers');
+        $sales = CsvStore::read('sales_invoices');
+        $ganaAllocs = CsvStore::read('gana_sale_allocations');
+        $ganaSales = self::indexBy(CsvStore::read('gana_sales'));
+        $payments = CsvStore::read('payments');
+
+        $stats = [];
+        foreach ($customers as $c) {
+            $id = (string)$c['id'];
+            $opening = (float)($c['opening_balance'] ?? 0);
+            $salesTotal = 0.0;
+            $paidTotal = 0.0;
+
+            foreach ($sales as $s) {
+                if ((string)($s['customer_id'] ?? '') === $id) {
+                    $salesTotal += (float)($s['net_amount'] ?? 0);
+                    $paidTotal += (float)($s['paid_amount'] ?? 0);
+                }
+            }
+            foreach ($ganaAllocs as $ga) {
+                if ((string)($ga['mill_customer_id'] ?? '') === $id) {
+                    $amt = (float)($ga['amount'] ?? 0);
+                    $salesTotal += $amt;
+                    $gs = $ganaSales[(string)($ga['gana_sale_id'] ?? '')] ?? null;
+                    if ($gs && (float)($gs['total_amount'] ?? 0) > 0) {
+                        $ratio = (float)($gs['paid_amount'] ?? 0) / (float)$gs['total_amount'];
+                        $paidTotal += round($amt * $ratio, 2);
+                    }
+                }
+            }
+            foreach ($payments as $pay) {
+                if (($pay['party_type'] ?? '') === 'customer' && (string)($pay['party_id'] ?? '') === $id && ($pay['reference_type'] ?? '') === 'settlement') {
+                    $paidTotal += (float)($pay['amount'] ?? 0);
+                }
+            }
+
+            $balance = $opening + $salesTotal - $paidTotal;
+            $stats[$id] = [
+                'customer' => $c,
+                'opening' => $opening,
+                'sales_total' => round($salesTotal, 2),
+                'paid_total' => round($paidTotal, 2),
+                'balance' => round($balance, 2),
+            ];
+        }
+        return $stats;
+    }
+
+    public static function getBankBalances(): array
+    {
+        $banks = CsvStore::read('bank_accounts');
+        $cashTx = CsvStore::read('cash_transactions');
+        $expenses = CsvStore::read('expenses');
+
+        $balances = [];
+        foreach ($banks as $b) {
+            $id = (string)$b['id'];
+            $bal = (float)($b['opening_balance'] ?? 0);
+            foreach ($cashTx as $tx) {
+                if (($tx['account_type'] ?? '') === 'bank' && (string)($tx['bank_account_id'] ?? '') === $id) {
+                    if (($tx['type'] ?? '') === 'in') {
+                        $bal += (float)($tx['amount'] ?? 0);
+                    } else {
+                        $bal -= (float)($tx['amount'] ?? 0);
+                    }
+                }
+            }
+            foreach ($expenses as $exp) {
+                if (($exp['payment_method'] ?? '') === 'bank' && (string)($exp['bank_account_id'] ?? '') === $id) {
+                    $bal -= (float)($exp['amount'] ?? 0);
+                }
+            }
+            $balances[$id] = round($bal, 2);
+        }
+        return $balances;
+    }
+
+    public static function getCashFlowSummary(?array $range = null): array
+    {
+        $settings = appSettings();
+        $openingCash = (float)($settings['cash_opening_balance'] ?? 0);
+        $cashTx = CsvStore::read('cash_transactions');
+        $expenses = CsvStore::read('expenses');
+        $bankBalances = self::getBankBalances();
+
+        $cashInHand = $openingCash;
+        $filteredIn = 0.0;
+        $filteredOut = 0.0;
+        $filteredTx = [];
+
+        foreach ($cashTx as $tx) {
+            $amt = (float)($tx['amount'] ?? 0);
+            $isIn = ($tx['type'] ?? '') === 'in';
+            if (($tx['account_type'] ?? 'cash') === 'cash') {
+                $cashInHand += $isIn ? $amt : -$amt;
+            }
+            if ($range === null || inDateRange((string)($tx['date'] ?? ''), $range)) {
+                $filteredTx[] = $tx;
+                if ($isIn) {
+                    $filteredIn += $amt;
+                } else {
+                    $filteredOut += $amt;
+                }
+            }
+        }
+
+        foreach ($expenses as $exp) {
+            $amt = (float)($exp['amount'] ?? 0);
+            if (($exp['payment_method'] ?? 'cash') === 'cash') {
+                $cashInHand -= $amt;
+            }
+            if ($range === null || inDateRange((string)($exp['date'] ?? ''), $range)) {
+                $filteredOut += $amt;
+            }
+        }
+
+        $cashInBank = array_sum($bankBalances);
+
+        return [
+            'cash_in_hand' => round($cashInHand, 2),
+            'cash_in_bank' => round($cashInBank, 2),
+            'total_cash_in' => round($filteredIn, 2),
+            'total_cash_out' => round($filteredOut, 2),
+            'net_cash' => round($filteredIn - $filteredOut, 2),
+            'transactions' => array_reverse($filteredTx),
+        ];
+    }
+
+    public static function getDashboardData(array $range): array
+    {
+        $purchases = array_filter(CsvStore::read('purchase_invoices'), fn($r) => inDateRange((string)($r['purchase_date'] ?? ''), $range));
+        $ganaPurchases = array_filter(CsvStore::read('gana_purchases'), fn($r) => inDateRange((string)($r['purchase_date'] ?? ''), $range));
+        $sales = array_filter(CsvStore::read('sales_invoices'), fn($r) => inDateRange((string)($r['sale_date'] ?? ''), $range));
+        $ganaSales = array_filter(CsvStore::read('gana_sales'), fn($r) => inDateRange((string)($r['sale_date'] ?? ''), $range));
+        $expenses = array_filter(CsvStore::read('expenses'), fn($r) => inDateRange((string)($r['date'] ?? ''), $range));
+
+        $purchaseTotal = array_sum(array_map(fn($r) => (float)($r['net_payable'] ?? 0), $purchases))
+            + array_sum(array_map(fn($r) => (float)($r['total_amount'] ?? 0), $ganaPurchases));
+        $salesTotal = array_sum(array_map(fn($r) => (float)($r['net_amount'] ?? 0), $sales))
+            + array_sum(array_map(fn($r) => (float)($r['total_amount'] ?? 0), $ganaSales));
+        $expenseTotal = array_sum(array_map(fn($r) => (float)($r['amount'] ?? 0), $expenses));
+
+        $inv = self::getInventorySummary('flour');
+        $cash = self::getCashFlowSummary($range);
+
+        $supplierStats = self::getAllSupplierStats();
+        $customerStats = self::getAllCustomerStats();
+        $vehicleStats = self::getAllVehicleStats();
+        $receivable = array_sum(array_map(fn($s) => max(0.0, (float)$s['balance']), $customerStats));
+        $payable = array_sum(array_map(fn($s) => max(0.0, (float)$s['balance']), $supplierStats))
+            + array_sum(array_map(fn($v) => max(0.0, (float)$v['balance']), $vehicleStats));
+
+        // Build last 7 days chart series
+        $chartDays = [];
+        for ($i = 6; $i >= 0; $i--) {
+            $d = date('Y-m-d', strtotime("-{$i} days"));
+            $chartDays[$d] = ['label' => date('d M', strtotime($d)), 'purchase' => 0.0, 'sale' => 0.0];
+        }
+        foreach (CsvStore::read('purchase_invoices') as $p) {
+            $d = substr((string)($p['purchase_date'] ?? ''), 0, 10);
+            if (isset($chartDays[$d])) {
+                $chartDays[$d]['purchase'] += (float)($p['net_payable'] ?? 0);
+            }
+        }
+        foreach (CsvStore::read('sales_invoices') as $s) {
+            $d = substr((string)($s['sale_date'] ?? ''), 0, 10);
+            if (isset($chartDays[$d])) {
+                $chartDays[$d]['sale'] += (float)($s['net_amount'] ?? 0);
+            }
+        }
+
+        return [
+            'purchase_total' => round($purchaseTotal, 2),
+            'sales_total' => round($salesTotal, 2),
+            'final_stock_kg' => $inv['total_stock_kg'],
+            'net_profit' => round($salesTotal - $purchaseTotal - $expenseTotal, 2),
+            'cash_in' => $cash['total_cash_in'],
+            'cash_out' => $cash['total_cash_out'],
+            'expenses' => round($expenseTotal, 2),
+            'receivable' => round($receivable, 2),
+            'payable' => round($payable, 2),
+            'chart_days' => array_values($chartDays),
+        ];
+    }
+
+    public static function createPurchase(array $post): array
+    {
+        $supplierId = trim((string)($post['supplier_id'] ?? ''));
+        if ($supplierId === '') {
+            throw new InvalidArgumentException('Farmer / Supplier is required.');
+        }
+        $date = trim((string)($post['purchase_date'] ?? date('Y-m-d')));
+        $vehicleId = trim((string)($post['vehicle_id'] ?? ''));
+        $katotiPerMann = max(0.0, (float)($post['katoti_per_mann'] ?? 0));
+        $mazdori = max(0.0, (float)($post['mazdori'] ?? 0));
+        $computerKanta = max(0.0, (float)($post['computer_kanta'] ?? 0));
+        $transportRent = max(0.0, (float)($post['transport_rent'] ?? 0));
+        $paid = max(0.0, (float)($post['paid_amount'] ?? 0));
+        $notes = trim((string)($post['notes'] ?? ''));
+
+        $productIds = $post['item_product_id'] ?? [];
+        $manns = $post['item_mann'] ?? [];
+        $extraKgs = $post['item_extra_kg'] ?? [];
+        $totalKgs = $post['item_kg'] ?? [];
+        $rates = $post['item_rate'] ?? [];
+
+        if (!is_array($productIds) || count($productIds) === 0) {
+            throw new InvalidArgumentException('At least one purchase item is required.');
+        }
+
+        $items = [];
+        $grossKgTotal = 0.0;
+        $grossBillTotal = 0.0;
+        $weightedRateSum = 0.0;
+
+        foreach ($productIds as $idx => $pid) {
+            $pid = trim((string)$pid);
+            $m = max(0.0, (float)($manns[$idx] ?? 0));
+            $ekg = max(0.0, (float)($extraKgs[$idx] ?? 0));
+            $kg = isset($totalKgs[$idx]) ? max(0.0, (float)$totalKgs[$idx]) : toKg($m, $ekg);
+            $rate = max(0.0, (float)($rates[$idx] ?? 0));
+            if ($pid === '' || $kg <= 0) {
+                continue;
+            }
+            $mDisplay = isset($totalKgs[$idx]) ? round($kg / KG_PER_MANN, 2) : $m;
+            $lineTotal = round(($kg / KG_PER_MANN) * $rate, 2);
+            $items[] = [
+                'product_id' => $pid,
+                'gross_mann' => (string)$mDisplay,
+                'gross_extra_kg' => (string)$ekg,
+                'gross_kg' => (string)$kg,
+                'rate_per_mann' => (string)$rate,
+                'line_total' => (string)$lineTotal,
+            ];
+            $grossKgTotal += $kg;
+            $grossBillTotal += $lineTotal;
+            $weightedRateSum += ($kg / KG_PER_MANN) * $rate;
+        }
+
+        if (empty($items)) {
+            throw new InvalidArgumentException('Enter valid item quantities greater than 0.');
+        }
+
+        $katotiKg = round(($grossKgTotal / KG_PER_MANN) * $katotiPerMann, 2);
+        $netKg = max(0.0, round($grossKgTotal - $katotiKg, 2));
+        $netRatio = $grossKgTotal > 0 ? ($netKg / $grossKgTotal) : 1.0;
+        $netSubtotal = round($grossBillTotal * $netRatio, 2);
+        $netPayable = max(0.0, round($netSubtotal - $mazdori - $computerKanta - $transportRent, 2));
+        $remaining = max(0.0, round($netPayable - $paid, 2));
+        $status = $remaining <= 0.01 ? 'Paid' : ($paid > 0 ? 'Partial' : 'Unpaid');
+
+        $existing = CsvStore::read('purchase_invoices');
+        $invNum = 'PUR-' . str_pad((string)CsvStore::nextId($existing), 6, '0', STR_PAD_LEFT);
+
+        $invoice = CsvStore::insert('purchase_invoices', [
+            'invoice_number' => $invNum,
+            'supplier_id' => $supplierId,
+            'vehicle_id' => $vehicleId,
+            'purchase_date' => $date,
+            'gross_kg' => (string)$grossKgTotal,
+            'katoti_per_mann' => (string)$katotiPerMann,
+            'katoti_kg' => (string)$katotiKg,
+            'net_kg' => (string)$netKg,
+            'subtotal' => (string)$netSubtotal,
+            'mazdori' => (string)$mazdori,
+            'computer_kanta' => (string)$computerKanta,
+            'transport_rent' => (string)$transportRent,
+            'net_payable' => (string)$netPayable,
+            'paid_amount' => (string)$paid,
+            'remaining_amount' => (string)$remaining,
+            'status' => $status,
+            'notes' => $notes,
+        ]);
+
+        foreach ($items as $item) {
+            $item['purchase_id'] = $invoice['id'];
+            CsvStore::insert('purchase_items', $item);
+            // Gross weight adds to inventory per business rule
+            CsvStore::insert('inventory_movements', [
+                'inventory_type' => 'flour',
+                'product_id' => $item['product_id'],
+                'movement_type' => 'in',
+                'reference_type' => 'purchase',
+                'reference_id' => $invoice['id'],
+                'kg' => $item['gross_kg'],
+                'note' => 'Purchase ' . $invNum,
+                'movement_at' => $date,
+            ]);
+        }
+
+        if ($paid > 0) {
+            $supplier = CsvStore::find('suppliers', $supplierId);
+            CsvStore::insert('cash_transactions', [
+                'date' => $date,
+                'type' => 'out',
+                'amount' => (string)$paid,
+                'account_type' => 'cash',
+                'bank_account_id' => '',
+                'category' => 'Purchase Payment',
+                'party_name' => $supplier['name'] ?? '',
+                'reference_type' => 'purchase',
+                'reference_id' => $invoice['id'],
+                'description' => 'Payment for ' . $invNum,
+                'created_by' => currentUser()['name'] ?? 'Admin',
+            ]);
+        }
+
+        return $invoice;
+    }
+
+    public static function createSale(array $post): array
+    {
+        $customerId = trim((string)($post['customer_id'] ?? ''));
+        if ($customerId === '') {
+            throw new InvalidArgumentException('Customer is required.');
+        }
+        $date = trim((string)($post['sale_date'] ?? date('Y-m-d')));
+        $discount = max(0.0, (float)($post['discount'] ?? 0));
+        $paid = max(0.0, (float)($post['paid_amount'] ?? 0));
+        $notes = trim((string)($post['notes'] ?? ''));
+
+        $productIds = $post['item_product_id'] ?? [];
+        $manns = $post['item_mann'] ?? [];
+        $extraKgs = $post['item_extra_kg'] ?? [];
+        $totalKgs = $post['item_kg'] ?? [];
+        $rates = $post['item_rate'] ?? [];
+
+        if (!is_array($productIds) || count($productIds) === 0) {
+            throw new InvalidArgumentException('At least one sale item is required.');
+        }
+
+        $items = [];
+        $totalKg = 0.0;
+        $totalAmount = 0.0;
+        $requestedPerProduct = [];
+
+        foreach ($productIds as $idx => $pid) {
+            $pid = trim((string)$pid);
+            $m = max(0.0, (float)($manns[$idx] ?? 0));
+            $ekg = max(0.0, (float)($extraKgs[$idx] ?? 0));
+            $kg = isset($totalKgs[$idx]) ? max(0.0, (float)$totalKgs[$idx]) : toKg($m, $ekg);
+            $rate = max(0.0, (float)($rates[$idx] ?? 0));
+            if ($pid === '' || $kg <= 0) {
+                continue;
+            }
+            $mDisplay = isset($totalKgs[$idx]) ? round($kg / KG_PER_MANN, 2) : $m;
+            $requestedPerProduct[$pid] = ($requestedPerProduct[$pid] ?? 0.0) + $kg;
+            $lineTotal = round(($kg / KG_PER_MANN) * $rate, 2);
+            $items[] = [
+                'product_id' => $pid,
+                'mann' => (string)$mDisplay,
+                'extra_kg' => (string)$ekg,
+                'kg' => (string)$kg,
+                'rate_per_mann' => (string)$rate,
+                'line_total' => (string)$lineTotal,
+            ];
+            $totalKg += $kg;
+            $totalAmount += $lineTotal;
+        }
+
+        if (empty($items)) {
+            throw new InvalidArgumentException('Enter valid item quantities greater than 0.');
+        }
+
+        // Validate stock availability before writing anything
+        foreach ($requestedPerProduct as $pid => $reqKg) {
+            $avail = self::getProductStockKg($pid);
+            if ($reqKg > $avail + 0.001) {
+                $prod = CsvStore::find('products', $pid);
+                $pname = $prod ? $prod['name'] : ('Product #' . $pid);
+                throw new InvalidArgumentException("Insufficient stock for {$pname}. Available: " . formatMannKg($avail) . " ({$avail} kg), Requested: {$reqKg} kg.");
+            }
+        }
+
+        $netAmount = max(0.0, round($totalAmount - $discount, 2));
+        $remaining = max(0.0, round($netAmount - $paid, 2));
+        $status = $remaining <= 0.01 ? 'Paid' : ($paid > 0 ? 'Partial' : 'Unpaid');
+
+        $existing = CsvStore::read('sales_invoices');
+        $invNum = 'POS-' . str_pad((string)CsvStore::nextId($existing), 6, '0', STR_PAD_LEFT);
+
+        $invoice = CsvStore::insert('sales_invoices', [
+            'invoice_number' => $invNum,
+            'customer_id' => $customerId,
+            'sale_date' => $date,
+            'quantity_kg' => (string)$totalKg,
+            'total_amount' => (string)$totalAmount,
+            'discount' => (string)$discount,
+            'net_amount' => (string)$netAmount,
+            'paid_amount' => (string)$paid,
+            'remaining_amount' => (string)$remaining,
+            'status' => $status,
+            'notes' => $notes,
+        ]);
+
+        foreach ($items as $item) {
+            $item['sale_id'] = $invoice['id'];
+            CsvStore::insert('sale_items', $item);
+            CsvStore::insert('inventory_movements', [
+                'inventory_type' => 'flour',
+                'product_id' => $item['product_id'],
+                'movement_type' => 'out',
+                'reference_type' => 'sale',
+                'reference_id' => $invoice['id'],
+                'kg' => $item['kg'],
+                'note' => 'POS Sale ' . $invNum,
+                'movement_at' => $date,
+            ]);
+        }
+
+        if ($paid > 0) {
+            $customer = CsvStore::find('customers', $customerId);
+            CsvStore::insert('cash_transactions', [
+                'date' => $date,
+                'type' => 'in',
+                'amount' => (string)$paid,
+                'account_type' => 'cash',
+                'bank_account_id' => '',
+                'category' => 'POS Sale',
+                'party_name' => $customer['name'] ?? '',
+                'reference_type' => 'sale',
+                'reference_id' => $invoice['id'],
+                'description' => 'Payment for ' . $invNum,
+                'created_by' => currentUser()['name'] ?? 'Admin',
+            ]);
+        }
+
+        return $invoice;
+    }
+}

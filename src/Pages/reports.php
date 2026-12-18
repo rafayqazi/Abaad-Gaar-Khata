@@ -1,0 +1,130 @@
+<?php
+declare(strict_types=1);
+
+function handleReportsRoute(string $route): bool
+{
+    if ($route !== '/reports') {
+        return false;
+    }
+
+    $range = periodRange();
+    $tab = $_GET['tab'] ?? 'daily';
+    $settings = appSettings();
+    $dash = Services::getDashboardData($range);
+    $cash = Services::getCashFlowSummary($range);
+    $inv = Services::getInventorySummary('flour', $range);
+    $custStats = Services::getAllCustomerStats();
+    $supStats = Services::getAllSupplierStats();
+    $suppliers = Services::indexBy(CsvStore::read('suppliers'));
+    $customers = Services::indexBy(CsvStore::read('customers'));
+
+    $purchases = array_values(array_filter(CsvStore::read('purchase_invoices'), fn($r) => inDateRange((string)($r['purchase_date'] ?? ''), $range)));
+    $sales = array_values(array_filter(CsvStore::read('sales_invoices'), fn($r) => inDateRange((string)($r['sale_date'] ?? ''), $range)));
+    $expenses = array_values(array_filter(CsvStore::read('expenses'), fn($r) => inDateRange((string)($r['date'] ?? ''), $range)));
+
+    $tabs = [
+        'daily' => 'Daily Summary',
+        'purchases' => 'Purchases',
+        'sales' => 'Sales',
+        'inventory' => 'Final Inventory',
+        'recpay' => 'Receivable/Payable',
+        'cashflow' => 'Cash Flow',
+        'expenses' => 'Expenses',
+        'customers' => 'Customers',
+    ];
+
+    $waText = ($settings['company_name'] ?: 'Shahwaiz Tradar') . " - Report (" . ($tabs[$tab] ?? 'Summary') . ")\n"
+        . "Sales: " . money($dash['sales_total']) . "\n"
+        . "Purchases: " . money($dash['purchase_total']) . "\n"
+        . "Expenses: " . money($dash['expenses']) . "\n"
+        . "Net Profit: " . money($dash['net_profit']) . "\n"
+        . "Cash in Hand: " . money($cash['cash_in_hand']) . "\n"
+        . "Generated: " . date('d M Y h:i A');
+    $waUrl = 'https://wa.me/?text=' . rawurlencode($waText);
+
+    Layout::start('Reports', '/reports');
+    echo Layout::pageHeader(
+        'Reports',
+        'VIP business reports with detailed previews',
+        '<button type="button" class="btn-muted" onclick="window.print()">' . Layout::icon('printer', 16) . ' Print / PDF</button>'
+        . '<a href="' . h($waUrl) . '" target="_blank" rel="noopener" class="btn-primary">Share on WhatsApp</a>'
+    );
+    echo Layout::periodBar('/reports', $range);
+
+    echo '<div class="toolbar no-print">';
+    foreach ($tabs as $k => $lbl) {
+        $cls = $tab === $k ? 'pill active' : 'pill';
+        echo '<a class="' . $cls . '" href="reports?tab=' . h($k) . '&period=' . h($range['period']) . '">' . h($lbl) . '</a>';
+    }
+    echo '</div>';
+
+    echo '<section class="panel" id="reportPreview">';
+    echo '<div style="display:flex;justify-content:space-between;align-items:flex-start;border-bottom:2px solid var(--border);padding-bottom:14px;margin-bottom:18px">';
+    echo '<div><h2 style="margin:0;color:var(--primary)">' . h($settings['company_name']) . '</h2><p style="margin:2px 0;color:var(--muted);font-size:13px">' . h($settings['address']) . ' • ' . h($settings['phone']) . '</p></div>';
+    echo '<div style="text-align:right"><strong style="display:block">' . h($tabs[$tab] ?? 'Report') . '</strong><small style="color:var(--muted)">Generated: ' . h(date('d M Y h:i A')) . '</small></div>';
+    echo '</div>';
+
+    if ($tab === 'daily') {
+        echo '<div class="kpi-grid">';
+        echo '<div class="kpi-card"><div><span>Revenue / Sales</span><strong>' . h(money($dash['sales_total'])) . '</strong></div></div>';
+        echo '<div class="kpi-card"><div><span>Purchases</span><strong>' . h(money($dash['purchase_total'])) . '</strong></div></div>';
+        echo '<div class="kpi-card"><div><span>Expenses</span><strong>' . h(money($dash['expenses'])) . '</strong></div></div>';
+        echo '<div class="kpi-card"><div><span>Net Profit</span><strong>' . h(money($dash['net_profit'])) . '</strong></div></div>';
+        echo '<div class="kpi-card"><div><span>Cash in Hand</span><strong>' . h(money($cash['cash_in_hand'])) . '</strong></div></div>';
+        echo '<div class="kpi-card"><div><span>Cash in Bank</span><strong>' . h(money($cash['cash_in_bank'])) . '</strong></div></div>';
+        echo '<div class="kpi-card"><div><span>Cash In</span><strong>' . h(money($cash['total_cash_in'])) . '</strong></div></div>';
+        echo '<div class="kpi-card"><div><span>Cash Out</span><strong>' . h(money($cash['total_cash_out'])) . '</strong></div></div>';
+        echo '<div class="kpi-card"><div><span>Receivable</span><strong>' . h(money($dash['receivable'])) . '</strong></div></div>';
+        echo '<div class="kpi-card"><div><span>Payable</span><strong>' . h(money($dash['payable'])) . '</strong></div></div>';
+        echo '<div class="kpi-card"><div><span>Net Position</span><strong>' . h(money($dash['receivable'] - $dash['payable'])) . '</strong></div></div>';
+        echo '</div>';
+    } elseif ($tab === 'purchases') {
+        echo '<div class="table-wrap"><table><thead><tr><th>Invoice</th><th>Farmer</th><th>Date</th><th>Net KG</th><th>Payable</th><th>Paid</th></tr></thead><tbody>';
+        foreach ($purchases as $p) {
+            echo '<tr><td>' . h($p['invoice_number']) . '</td><td>' . h($suppliers[(string)$p['supplier_id']]['name'] ?? '—') . '</td><td>' . h($p['purchase_date']) . '</td><td>' . number_format((float)$p['net_kg'], 0) . ' kg</td><td>' . h(money($p['net_payable'])) . '</td><td>' . h(money($p['paid_amount'])) . '</td></tr>';
+        }
+        echo '</tbody></table></div>';
+    } elseif ($tab === 'sales') {
+        echo '<div class="table-wrap"><table><thead><tr><th>Invoice</th><th>Customer</th><th>Date</th><th>Quantity KG</th><th>Total</th><th>Paid</th></tr></thead><tbody>';
+        foreach ($sales as $s) {
+            echo '<tr><td>' . h($s['invoice_number']) . '</td><td>' . h($customers[(string)$s['customer_id']]['name'] ?? '—') . '</td><td>' . h($s['sale_date']) . '</td><td>' . number_format((float)$s['quantity_kg'], 0) . ' kg</td><td>' . h(money($s['net_amount'])) . '</td><td>' . h(money($s['paid_amount'])) . '</td></tr>';
+        }
+        echo '</tbody></table></div>';
+    } elseif ($tab === 'inventory') {
+        echo '<div class="table-wrap"><table><thead><tr><th>Product</th><th>Stock (Mann/KG)</th><th>Weight (KG)</th><th>Stock Value</th></tr></thead><tbody>';
+        foreach ($inv['products'] as $p) {
+            $stk = (float)$p['current_stock_kg'];
+            echo '<tr><td><strong>' . h($p['name']) . '</strong></td><td>' . h(formatMannKg($stk)) . '</td><td>' . number_format($stk, 0) . ' kg</td><td>' . h(money(($stk / KG_PER_MANN) * (float)$p['purchase_rate'])) . '</td></tr>';
+        }
+        echo '</tbody></table></div>';
+    } elseif ($tab === 'recpay') {
+        echo '<h4>Receivables (Customers)</h4><div class="table-wrap" style="margin-bottom:16px"><table><thead><tr><th>Customer</th><th>Total Sales</th><th>Paid</th><th>Balance</th></tr></thead><tbody>';
+        foreach ($custStats as $s) echo '<tr><td>' . h($s['customer']['name']) . '</td><td>' . h(money($s['sales_total'])) . '</td><td>' . h(money($s['paid_total'])) . '</td><td><strong>' . h(money($s['balance'])) . '</strong></td></tr>';
+        echo '</tbody></table></div>';
+        echo '<h4>Payables (Farmers/Suppliers)</h4><div class="table-wrap"><table><thead><tr><th>Farmer</th><th>Total Purchased</th><th>Paid</th><th>Balance</th></tr></thead><tbody>';
+        foreach ($supStats as $s) echo '<tr><td>' . h($s['supplier']['name']) . '</td><td>' . h(money($s['purchase_total'])) . '</td><td>' . h(money($s['paid_total'])) . '</td><td><strong>' . h(money($s['balance'])) . '</strong></td></tr>';
+        echo '</tbody></table></div>';
+    } elseif ($tab === 'cashflow') {
+        echo '<div class="table-wrap"><table><thead><tr><th>Date</th><th>Type</th><th>Account</th><th>Party</th><th>Amount</th><th>Notes</th></tr></thead><tbody>';
+        foreach ($cash['transactions'] as $tx) {
+            echo '<tr><td>' . h($tx['date']) . '</td><td>' . h(strtoupper($tx['type'])) . '</td><td>' . h($tx['account_type']) . '</td><td>' . h($tx['party_name']) . '</td><td>' . h(money($tx['amount'])) . '</td><td>' . h($tx['description']) . '</td></tr>';
+        }
+        echo '</tbody></table></div>';
+    } elseif ($tab === 'expenses') {
+        echo '<div class="table-wrap"><table><thead><tr><th>Date</th><th>Category</th><th>Method</th><th>Description</th><th>Amount</th></tr></thead><tbody>';
+        foreach ($expenses as $e) {
+            echo '<tr><td>' . h($e['date']) . '</td><td>' . h($e['category']) . '</td><td>' . h($e['payment_method']) . '</td><td>' . h($e['description']) . '</td><td>' . h(money($e['amount'])) . '</td></tr>';
+        }
+        echo '</tbody></table></div>';
+    } elseif ($tab === 'customers') {
+        echo '<div class="table-wrap"><table><thead><tr><th>Customer</th><th>Phone</th><th>Address</th><th>Total Purchases</th><th>Balance</th></tr></thead><tbody>';
+        foreach ($custStats as $s) {
+            echo '<tr><td><strong>' . h($s['customer']['name']) . '</strong></td><td>' . h($s['customer']['phone']) . '</td><td>' . h($s['customer']['address']) . '</td><td>' . h(money($s['sales_total'])) . '</td><td><strong>' . h(money($s['balance'])) . '</strong></td></tr>';
+        }
+        echo '</tbody></table></div>';
+    }
+
+    echo '</section>';
+    Layout::end();
+    return true;
+}

@@ -1,0 +1,386 @@
+<?php
+declare(strict_types=1);
+
+function handleEntityRoute(string $route): bool
+{
+    $configs = [
+        '/suppliers' => [
+            'table' => 'suppliers',
+            'title' => 'Farmers',
+            'singular' => 'Farmer',
+            'subtitle' => 'Manage wheat farmers and their ledgers',
+            'fields' => [
+                'name' => ['Name', 'text', true],
+                'phone' => ['Phone', 'text', false],
+                'address' => ['Address', 'text', false],
+                'opening_balance' => ['Opening Balance (Rs.)', 'number', false],
+                'notes' => ['Notes', 'text', false],
+            ],
+        ],
+        '/customers' => [
+            'table' => 'customers',
+            'title' => 'Customers',
+            'singular' => 'Customer',
+            'subtitle' => 'Manage customer records, sales & balances',
+            'fields' => [
+                'name' => ['Name', 'text', true],
+                'phone' => ['Phone', 'text', false],
+                'address' => ['Address', 'text', false],
+                'opening_balance' => ['Opening Balance (Rs.)', 'number', false],
+                'notes' => ['Notes', 'text', false],
+            ],
+        ],
+        '/vehicles' => [
+            'table' => 'vehicles',
+            'title' => 'Vehicles',
+            'singular' => 'Vehicle',
+            'subtitle' => 'Manage vehicles & view per-vehicle purchase ledger',
+            'fields' => [
+                'name' => ['Vehicle Name', 'text', true],
+                'registration_number' => ['Vehicle Number', 'text', false],
+                'description' => ['Notes', 'text', false],
+                'color' => ['Card Color', 'color', false],
+            ],
+        ],
+        '/employees' => [
+            'table' => 'employees',
+            'title' => 'Employees',
+            'singular' => 'Employee',
+            'subtitle' => 'Manage staff & payroll',
+            'fields' => [
+                'name' => ['Name', 'text', true],
+                'designation' => ['Role / Designation', 'text', false],
+                'salary' => ['Monthly Salary (Rs.)', 'number', false],
+                'phone' => ['Phone', 'text', false],
+                'email' => ['Email', 'email', false],
+                'address' => ['Address', 'text', false],
+                'joined_date' => ['Joined Date', 'date', false],
+                'status' => ['Status', 'text', false],
+                'notes' => ['Notes', 'text', false],
+            ],
+        ],
+    ];
+
+    if (!isset($configs[$route])) {
+        return false;
+    }
+
+    $cfg = $configs[$route];
+    $table = $cfg['table'];
+    $slug = ltrim($route, '/');
+
+    if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+        verifyCsrf();
+        $action = $_POST['action'] ?? 'create';
+        if ($action === 'delete') {
+            $id = (string)($_POST['id'] ?? '');
+            if (CsvStore::softDelete($table, $id, '', currentUser()['name'] ?? 'Admin', 'Deleted from ' . $cfg['title'])) {
+                setFlash($cfg['singular'] . ' moved to Recycle Bin.');
+            }
+            redirect($slug);
+        } elseif ($action === 'pay_vehicle') {
+            $vid = trim((string)($_POST['id'] ?? ''));
+            $amt = max(0.0, (float)($_POST['amount'] ?? 0));
+            $date = trim((string)($_POST['payment_date'] ?? date('Y-m-d')));
+            $note = trim((string)($_POST['note'] ?? 'Transport rent payment'));
+            if ($vid !== '' && $amt > 0) {
+                $veh = CsvStore::find('vehicles', $vid);
+                CsvStore::insert('payments', [
+                    'party_type' => 'vehicle',
+                    'party_id' => $vid,
+                    'direction' => 'out',
+                    'amount' => (string)$amt,
+                    'payment_date' => $date,
+                    'reference_type' => 'settlement',
+                    'reference_id' => '',
+                    'account_type' => 'cash',
+                    'bank_account_id' => '',
+                    'note' => $note,
+                ]);
+                CsvStore::insert('cash_transactions', [
+                    'date' => $date,
+                    'type' => 'out',
+                    'amount' => (string)$amt,
+                    'account_type' => 'cash',
+                    'bank_account_id' => '',
+                    'category' => 'Vehicle / Transport Payment',
+                    'party_name' => $veh['name'] ?? 'Vehicle',
+                    'reference_type' => 'vehicle_payment',
+                    'reference_id' => $vid,
+                    'description' => $note,
+                    'created_by' => currentUser()['name'] ?? 'Admin',
+                ]);
+                setFlash('Vehicle payment recorded.');
+            }
+            redirect('vehicles?view=' . $vid);
+        } elseif ($action === 'pay_salary') {
+            $eid = trim((string)($_POST['id'] ?? ''));
+            $amt = max(0.0, (float)($_POST['amount'] ?? 0));
+            $date = trim((string)($_POST['payment_date'] ?? date('Y-m-d')));
+            $note = trim((string)($_POST['note'] ?? 'Monthly Salary'));
+            if ($eid !== '' && $amt > 0) {
+                $emp = CsvStore::find('employees', $eid);
+                CsvStore::insert('expenses', [
+                    'date' => $date,
+                    'category' => 'Salary',
+                    'amount' => (string)$amt,
+                    'payment_method' => 'cash',
+                    'bank_account_id' => '',
+                    'description' => ($emp['name'] ?? 'Employee') . ' — ' . $note,
+                    'created_by' => currentUser()['name'] ?? 'Admin',
+                ]);
+                CsvStore::insert('payments', [
+                    'party_type' => 'employee',
+                    'party_id' => $eid,
+                    'direction' => 'out',
+                    'amount' => (string)$amt,
+                    'payment_date' => $date,
+                    'reference_type' => 'salary',
+                    'reference_id' => '',
+                    'account_type' => 'cash',
+                    'bank_account_id' => '',
+                    'note' => $note,
+                ]);
+                setFlash('Salary payment recorded in Expenses & Cash Flow.');
+            }
+            redirect('employees?view=' . $eid);
+        } elseif ($action === 'update') {
+            $id = (string)($_POST['id'] ?? '');
+            $data = [];
+            foreach (array_keys($cfg['fields']) as $f) {
+                $data[$f] = trim((string)($_POST[$f] ?? ''));
+            }
+            CsvStore::update($table, $id, $data);
+            setFlash($cfg['singular'] . ' updated.');
+            redirect($slug);
+        } else {
+            $data = [];
+            foreach (array_keys($cfg['fields']) as $f) {
+                $data[$f] = trim((string)($_POST[$f] ?? ''));
+            }
+            if (($data['name'] ?? '') === '') {
+                setFlash('Name is required.', 'error');
+                redirect($slug);
+            }
+            CsvStore::insert($table, $data);
+            setFlash($cfg['singular'] . ' created.');
+            redirect($slug);
+        }
+    }
+
+    $rows = CsvStore::read($table);
+    $supplierStats = $table === 'suppliers' ? Services::getAllSupplierStats() : [];
+    $customerStats = $table === 'customers' ? Services::getAllCustomerStats() : [];
+    $vehicleStats = $table === 'vehicles' ? Services::getAllVehicleStats() : [];
+    $purchases = $table === 'vehicles' ? CsvStore::read('purchase_invoices') : [];
+
+    // Dedicated Full-Page Ledger if ?view=ID
+    $viewId = trim((string)($_GET['view'] ?? ''));
+    if ($viewId !== '') {
+        $viewRec = CsvStore::find($table, $viewId);
+        if ($viewRec) {
+            $subInfo = trim(($viewRec['phone'] ?? '') . ($viewRec['registration_number'] ?? '' ? ' • ' . $viewRec['registration_number'] : '') . ($viewRec['designation'] ?? '' ? ' • ' . $viewRec['designation'] : '') . ($viewRec['address'] ?? '' ? ' • ' . $viewRec['address'] : ''), ' •');
+            Layout::start($viewRec['name'] . ' Ledger', $route);
+            echo Layout::pageHeader(
+                $viewRec['name'] . ' — Ledger',
+                $subInfo !== '' ? $subInfo : ($cfg['singular'] . ' account statement'),
+                '<a href="' . h($slug) . '" class="btn-muted">← Back to ' . h($cfg['title']) . '</a><button type="button" class="btn-primary" onclick="window.print()">' . Layout::icon('printer', 16) . ' Print Ledger</button>'
+            );
+
+            if ($table === 'suppliers') {
+                $st = $supplierStats[$viewId] ?? ['opening' => 0, 'purchase_total' => 0, 'paid_total' => 0, 'balance' => 0];
+                $pRows = array_filter(CsvStore::read('purchase_invoices'), fn($p) => (string)($p['supplier_id'] ?? '') === $viewId);
+                $gRows = array_filter(CsvStore::read('gana_purchase_suppliers'), fn($g) => (string)($g['supplier_id'] ?? '') === $viewId);
+                $gpMap = Services::indexBy(CsvStore::read('gana_purchases'));
+                $payRows = array_filter(CsvStore::read('payments'), fn($pay) => ($pay['party_type'] ?? '') === 'supplier' && (string)($pay['party_id'] ?? '') === $viewId);
+
+                echo '<div class="kpi-grid">';
+                echo '<div class="kpi-card"><div><span>Opening Balance</span><strong>' . h(money($st['opening'])) . '</strong></div><div class="kpi-icon">' . Layout::icon('wallet', 20) . '</div></div>';
+                echo '<div class="kpi-card"><div><span>Total Purchased</span><strong>' . h(money($st['purchase_total'])) . '</strong></div><div class="kpi-icon">' . Layout::icon('shopping-cart', 20) . '</div></div>';
+                echo '<div class="kpi-card"><div><span>Total Paid</span><strong>' . h(money($st['paid_total'])) . '</strong></div><div class="kpi-icon">' . Layout::icon('arrow-up-right', 20) . '</div></div>';
+                echo '<div class="kpi-card"><div><span>Net Payable Balance</span><strong>' . h(money($st['balance'])) . '</strong></div><div class="kpi-icon gold">' . Layout::icon('dollar-sign', 20) . '</div></div>';
+                echo '</div>';
+
+                echo '<section class="panel"><h3>Ledger Entries</h3><div class="table-wrap"><table><thead><tr><th>Ref / Invoice</th><th>Type</th><th>Date</th><th>Net KG</th><th>Payable</th><th>Paid</th></tr></thead><tbody>';
+                foreach ($pRows as $p) {
+                    echo '<tr><td><strong>' . h($p['invoice_number']) . '</strong></td><td>Wheat Purchase</td><td>' . h($p['purchase_date']) . '</td><td>' . number_format((float)$p['net_kg'], 0) . ' kg</td><td>' . h(money($p['net_payable'])) . '</td><td>' . h(money($p['paid_amount'])) . '</td></tr>';
+                }
+                foreach ($gRows as $g) {
+                    $gp = $gpMap[(string)($g['gana_purchase_id'] ?? '')] ?? [];
+                    echo '<tr><td><strong>' . h($gp['invoice_number'] ?? 'GAN') . '</strong></td><td>Gana Purchase</td><td>' . h($gp['purchase_date'] ?? '') . '</td><td>' . number_format((float)$g['net_kg'], 0) . ' kg</td><td>' . h(money($g['amount'])) . '</td><td>' . h(money($g['paid_amount'])) . '</td></tr>';
+                }
+                foreach ($payRows as $pay) {
+                    echo '<tr><td>Settlement</td><td>Payment</td><td>' . h($pay['payment_date']) . '</td><td>—</td><td>—</td><td><strong>' . h(money($pay['amount'])) . '</strong></td></tr>';
+                }
+                if (empty($pRows) && empty($gRows) && empty($payRows)) echo '<tr><td colspan="6" style="text-align:center;color:var(--muted)">No ledger entries yet.</td></tr>';
+                echo '</tbody></table></div></section>';
+            } elseif ($table === 'customers') {
+                $st = $customerStats[$viewId] ?? ['opening' => 0, 'sales_total' => 0, 'paid_total' => 0, 'balance' => 0];
+                $sRows = array_filter(CsvStore::read('sales_invoices'), fn($s) => (string)($s['customer_id'] ?? '') === $viewId);
+                $gaRows = array_filter(CsvStore::read('gana_sale_allocations'), fn($ga) => (string)($ga['mill_customer_id'] ?? '') === $viewId);
+                $gsMap = Services::indexBy(CsvStore::read('gana_sales'));
+                $payRows = array_filter(CsvStore::read('payments'), fn($pay) => ($pay['party_type'] ?? '') === 'customer' && (string)($pay['party_id'] ?? '') === $viewId);
+
+                echo '<div class="kpi-grid">';
+                echo '<div class="kpi-card"><div><span>Opening Balance</span><strong>' . h(money($st['opening'])) . '</strong></div><div class="kpi-icon">' . Layout::icon('wallet', 20) . '</div></div>';
+                echo '<div class="kpi-card"><div><span>Total Sales</span><strong>' . h(money($st['sales_total'])) . '</strong></div><div class="kpi-icon">' . Layout::icon('shopping-bag', 20) . '</div></div>';
+                echo '<div class="kpi-card"><div><span>Total Received</span><strong>' . h(money($st['paid_total'])) . '</strong></div><div class="kpi-icon">' . Layout::icon('arrow-down-left', 20) . '</div></div>';
+                echo '<div class="kpi-card"><div><span>Receivable Balance</span><strong>' . h(money($st['balance'])) . '</strong></div><div class="kpi-icon gold">' . Layout::icon('dollar-sign', 20) . '</div></div>';
+                echo '</div>';
+
+                echo '<section class="panel"><h3>Ledger Entries</h3><div class="table-wrap"><table><thead><tr><th>Ref / Invoice</th><th>Type</th><th>Date</th><th>Qty KG</th><th>Bill</th><th>Paid</th></tr></thead><tbody>';
+                foreach ($sRows as $s) {
+                    echo '<tr><td><strong>' . h($s['invoice_number']) . '</strong></td><td>POS Sale</td><td>' . h($s['sale_date']) . '</td><td>' . number_format((float)$s['quantity_kg'], 0) . ' kg</td><td>' . h(money($s['net_amount'])) . '</td><td>' . h(money($s['paid_amount'])) . '</td></tr>';
+                }
+                foreach ($gaRows as $ga) {
+                    $gs = $gsMap[(string)($ga['gana_sale_id'] ?? '')] ?? [];
+                    echo '<tr><td><strong>' . h($gs['invoice_number'] ?? 'GAN-SAL') . '</strong></td><td>Gana Mill Sale</td><td>' . h($gs['sale_date'] ?? '') . '</td><td>' . number_format((float)$ga['kg'], 0) . ' kg</td><td>' . h(money($ga['amount'])) . '</td><td>—</td></tr>';
+                }
+                foreach ($payRows as $pay) {
+                    echo '<tr><td>Receipt</td><td>Payment</td><td>' . h($pay['payment_date']) . '</td><td>—</td><td>—</td><td><strong>' . h(money($pay['amount'])) . '</strong></td></tr>';
+                }
+                if (empty($sRows) && empty($gaRows) && empty($payRows)) echo '<tr><td colspan="6" style="text-align:center;color:var(--muted)">No ledger entries yet.</td></tr>';
+                echo '</tbody></table></div></section>';
+            } elseif ($table === 'vehicles') {
+                $vs = $vehicleStats[$viewId] ?? ['trips' => 0, 'total_kg' => 0, 'rent_total' => 0, 'paid_total' => 0, 'balance' => 0];
+                $vPur = array_filter($purchases, fn($p) => (string)($p['vehicle_id'] ?? '') === $viewId);
+                $vGana = array_filter(CsvStore::read('gana_purchases'), fn($gp) => (string)($gp['vehicle_id'] ?? '') === $viewId);
+                $vPays = array_filter(CsvStore::read('payments'), fn($pay) => ($pay['party_type'] ?? '') === 'vehicle' && (string)($pay['party_id'] ?? '') === $viewId);
+                $sups = Services::indexBy(CsvStore::read('suppliers'));
+
+                echo '<div class="kpi-grid">';
+                echo '<div class="kpi-card"><div><span>Total Trips</span><strong>' . $vs['trips'] . '</strong></div><div class="kpi-icon">' . Layout::icon('truck', 20) . '</div></div>';
+                echo '<div class="kpi-card"><div><span>Total Weight</span><strong>' . h(formatMannKg($vs['total_kg'])) . '</strong></div><div class="kpi-icon">' . Layout::icon('package', 20) . '</div></div>';
+                echo '<div class="kpi-card"><div><span>Rent Earned</span><strong>' . h(money($vs['rent_total'])) . '</strong></div><div class="kpi-icon">' . Layout::icon('dollar-sign', 20) . '</div></div>';
+                echo '<div class="kpi-card"><div><span>Paid</span><strong>' . h(money($vs['paid_total'])) . '</strong></div><div class="kpi-icon">' . Layout::icon('wallet', 20) . '</div></div>';
+                echo '<div class="kpi-card"><div><span>Balance Payable</span><strong>' . h(money($vs['balance'])) . '</strong></div><div class="kpi-icon gold">' . Layout::icon('arrow-up-right', 20) . '</div></div>';
+                echo '</div>';
+
+                echo '<section class="panel" style="margin-bottom:18px"><h3>Trip &amp; Payment History</h3><div class="table-wrap"><table><thead><tr><th>Invoice</th><th>Type</th><th>Party</th><th>Date</th><th>Weight</th><th>Rent / Paid</th></tr></thead><tbody>';
+                foreach ($vPur as $p) {
+                    echo '<tr><td><strong>' . h($p['invoice_number']) . '</strong></td><td>Wheat Purchase</td><td>' . h($sups[(string)$p['supplier_id']]['name'] ?? '—') . '</td><td>' . h($p['purchase_date']) . '</td><td>' . number_format((float)$p['gross_kg'], 0) . ' kg</td><td>' . h(money($p['transport_rent'])) . '</td></tr>';
+                }
+                foreach ($vGana as $gp) {
+                    echo '<tr><td><strong>' . h($gp['invoice_number']) . '</strong></td><td>Gana Purchase</td><td>Composite</td><td>' . h($gp['purchase_date']) . '</td><td>' . number_format((float)$gp['total_gross_kg'], 0) . ' kg</td><td>' . h(money($gp['transport_rent'] ?? 0)) . '</td></tr>';
+                }
+                foreach ($vPays as $pay) {
+                    echo '<tr><td>Payment</td><td>Cash Out</td><td>' . h($pay['note']) . '</td><td>' . h($pay['payment_date']) . '</td><td>—</td><td><strong style="color:var(--emerald)">-' . h(money($pay['amount'])) . '</strong></td></tr>';
+                }
+                if (empty($vPur) && empty($vGana) && empty($vPays)) echo '<tr><td colspan="6" style="text-align:center;color:var(--muted)">No vehicle trips or payments yet.</td></tr>';
+                echo '</tbody></table></div></section>';
+
+                echo '<section class="panel no-print"><h3>Record Vehicle Payment</h3><form method="post" class="form-grid-3" style="align-items:end"><input type="hidden" name="csrf" value="' . h(csrfToken()) . '"><input type="hidden" name="action" value="pay_vehicle"><input type="hidden" name="id" value="' . h($viewId) . '"><label>Pay Rent (Rs.)<input type="number" step="0.01" name="amount" required></label><label>Date<input type="date" name="payment_date" value="' . h(date('Y-m-d')) . '" required></label><button type="submit" class="btn-primary">Pay Vehicle</button></form></section>';
+            } elseif ($table === 'employees') {
+                $ePays = array_filter(CsvStore::read('payments'), fn($pay) => ($pay['party_type'] ?? '') === 'employee' && (string)($pay['party_id'] ?? '') === $viewId);
+                $totPaid = array_sum(array_map(fn($p) => (float)($p['amount'] ?? 0), $ePays));
+
+                echo '<div class="kpi-grid">';
+                echo '<div class="kpi-card"><div><span>Monthly Salary</span><strong>' . h(money((float)($viewRec['salary'] ?? 0))) . '</strong></div><div class="kpi-icon">' . Layout::icon('briefcase', 20) . '</div></div>';
+                echo '<div class="kpi-card"><div><span>Total Salary Paid</span><strong>' . h(money($totPaid)) . '</strong></div><div class="kpi-icon">' . Layout::icon('wallet', 20) . '</div></div>';
+                echo '<div class="kpi-card"><div><span>Status</span><strong>' . h($viewRec['status'] ?: 'Active') . '</strong></div><div class="kpi-icon">' . Layout::icon('users', 20) . '</div></div>';
+                echo '</div>';
+
+                echo '<section class="panel" style="margin-bottom:18px"><h3>Salary Payment History</h3><div class="table-wrap"><table><thead><tr><th>Date</th><th>Type</th><th>Amount</th><th>Note</th></tr></thead><tbody>';
+                foreach ($ePays as $pay) {
+                    echo '<tr><td>' . h($pay['payment_date']) . '</td><td>Salary Paid</td><td><strong>' . h(money($pay['amount'])) . '</strong></td><td>' . h($pay['note']) . '</td></tr>';
+                }
+                if (empty($ePays)) echo '<tr><td colspan="4" style="text-align:center;color:var(--muted)">No salary payments recorded yet.</td></tr>';
+                echo '</tbody></table></div></section>';
+
+                echo '<section class="panel no-print"><h3>Pay Salary</h3><form method="post" class="form-grid-3" style="align-items:end"><input type="hidden" name="csrf" value="' . h(csrfToken()) . '"><input type="hidden" name="action" value="pay_salary"><input type="hidden" name="id" value="' . h($viewId) . '"><label>Pay Salary (Rs.)<input type="number" step="0.01" name="amount" value="' . h($viewRec['salary'] ?? 0) . '" required></label><label>Date<input type="date" name="payment_date" value="' . h(date('Y-m-d')) . '" required></label><button type="submit" class="btn-primary">Pay Salary</button></form></section>';
+            }
+
+            Layout::end();
+            return true;
+        }
+    }
+
+    Layout::start($cfg['title'], $route);
+    echo Layout::pageHeader(
+        $cfg['title'],
+        $cfg['subtitle'],
+        '<button type="button" class="btn-primary" onclick="openEntityCreate()">' . Layout::icon('plus', 16) . ' Add ' . h($cfg['singular']) . '</button>'
+    );
+
+    echo '<div class="toolbar"><input type="search" class="search-grow" placeholder="Search ' . h(strtolower($cfg['title'])) . '..." oninput="filterCurrentPage(this.value)"></div>';
+
+    if (empty($rows)) {
+        echo '<div class="empty-state">No ' . h(strtolower($cfg['title'])) . ' found. Click "Add ' . h($cfg['singular']) . '" to create one.</div>';
+    } else {
+        echo '<div class="data-grid">';
+        foreach ($rows as $r) {
+            $id = (string)$r['id'];
+            $name = (string)($r['name'] ?? '');
+            $initial = strtoupper(substr($name !== '' ? $name : '?', 0, 1));
+            $searchTxt = strtolower($name . ' ' . ($r['phone'] ?? '') . ' ' . ($r['registration_number'] ?? '') . ' ' . ($r['designation'] ?? ''));
+
+            echo '<article class="entity-card" data-search-item data-search-text="' . h($searchTxt) . '">';
+            echo '<div class="entity-head"><div class="avatar"' . (!empty($r['color']) ? ' style="background:' . h($r['color']) . '"' : '') . '>' . h($initial) . '</div>';
+            echo '<div class="entity-title"><strong>' . h($name) . '</strong>';
+            if ($table === 'vehicles') {
+                echo '<span>' . h($r['registration_number'] ?: 'No reg. number') . '</span>';
+            } elseif ($table === 'employees') {
+                echo '<span>' . h($r['designation'] ?: 'Staff') . ' • ' . h($r['phone'] ?? '') . '</span>';
+            } else {
+                echo '<span>' . h($r['phone'] ?: 'No phone') . ($r['address'] ? ' • ' . h($r['address']) : '') . '</span>';
+            }
+            echo '</div></div>';
+
+            if ($table === 'suppliers') {
+                $st = $supplierStats[$id] ?? ['purchase_total' => 0, 'paid_total' => 0, 'balance' => 0];
+                echo '<div class="entity-stats"><div><span>Purchased</span><strong>' . h(money($st['purchase_total'])) . '</strong></div><div><span>Paid</span><strong>' . h(money($st['paid_total'])) . '</strong></div><div><span>Balance</span><strong>' . h(money($st['balance'])) . '</strong></div></div>';
+            } elseif ($table === 'customers') {
+                $st = $customerStats[$id] ?? ['sales_total' => 0, 'paid_total' => 0, 'balance' => 0];
+                echo '<div class="entity-stats"><div><span>Purchases</span><strong>' . h(money($st['sales_total'])) . '</strong></div><div><span>Paid</span><strong>' . h(money($st['paid_total'])) . '</strong></div><div><span>Balance</span><strong>' . h(money($st['balance'])) . '</strong></div></div>';
+            } elseif ($table === 'vehicles') {
+                $vs = $vehicleStats[$id] ?? ['trips' => 0, 'rent_total' => 0, 'paid_total' => 0, 'balance' => 0];
+                echo '<div class="entity-stats"><div><span>Trips</span><strong>' . $vs['trips'] . '</strong></div><div><span>Rent Earned</span><strong>' . h(money($vs['rent_total'])) . '</strong></div><div><span>Balance</span><strong>' . h(money($vs['balance'])) . '</strong></div></div>';
+            } elseif ($table === 'employees') {
+                echo '<div class="entity-stats" style="grid-template-columns:1fr 1fr"><div><span>Salary</span><strong>' . h(money((float)($r['salary'] ?? 0))) . '</strong></div><div><span>Status</span><strong>' . h($r['status'] ?: 'Active') . '</strong></div></div>';
+            }
+
+            $jsonRow = h(json_encode($r, JSON_UNESCAPED_UNICODE));
+            echo '<div class="entity-actions">';
+            echo '<a href="' . h($slug) . '?view=' . h($id) . '" class="btn-icon" title="View Ledger">' . Layout::icon('eye', 15) . '</a>';
+            echo '<button type="button" class="btn-icon" title="Edit" onclick=\'openEntityEdit(' . $jsonRow . ')\'>' . Layout::icon('edit', 15) . '</button>';
+            echo '<form method="post" data-confirm="Move this record to Recycle Bin?" style="display:inline"><input type="hidden" name="csrf" value="' . h(csrfToken()) . '"><input type="hidden" name="action" value="delete"><input type="hidden" name="id" value="' . h($id) . '"><button type="submit" class="btn-icon danger" title="Delete">' . Layout::icon('trash2', 15) . '</button></form>';
+            echo '</div></article>';
+        }
+        echo '</div>';
+    }
+
+    // Create/Edit Modal
+    echo '<dialog class="modal" id="entityModal"><div class="modal-head"><h2 id="entityModalTitle">Add ' . h($cfg['singular']) . '</h2><button type="button" class="btn-icon" onclick="closeModal(this)">' . Layout::icon('x', 16) . '</button></div>';
+    echo '<form method="post" id="entityForm"><input type="hidden" name="csrf" value="' . h(csrfToken()) . '"><input type="hidden" name="action" id="entityAction" value="create"><input type="hidden" name="id" id="entityId" value="">';
+    echo '<div class="form-grid">';
+    foreach ($cfg['fields'] as $f => [$label, $type, $req]) {
+        $reqAttr = $req ? ' required' : '';
+        $stepAttr = $type === 'number' ? ' step="0.01"' : '';
+        $defaultVal = $type === 'color' ? '#059669' : ($f === 'status' ? 'Active' : ($f === 'joined_date' ? date('Y-m-d') : ''));
+        echo '<label>' . h($label) . '<input type="' . h($type) . '" name="' . h($f) . '" id="field_' . h($f) . '" value="' . h($defaultVal) . '"' . $stepAttr . $reqAttr . '></label>';
+    }
+    echo '</div><div class="form-actions"><button type="button" class="btn-muted" onclick="closeModal(this)">Cancel</button><button type="submit" class="btn-primary">Save</button></div></form></dialog>';
+
+    echo '<script>
+function openEntityCreate() {
+  document.getElementById("entityModalTitle").textContent = "Add ' . h($cfg['singular']) . '";
+  document.getElementById("entityAction").value = "create";
+  document.getElementById("entityId").value = "";
+  document.getElementById("entityForm").reset();
+  openModal("entityModal");
+}
+function openEntityEdit(row) {
+  document.getElementById("entityModalTitle").textContent = "Edit ' . h($cfg['singular']) . '";
+  document.getElementById("entityAction").value = "update";
+  document.getElementById("entityId").value = row.id || "";
+  Object.keys(row).forEach(function(k) {
+    var el = document.getElementById("field_" + k);
+    if (el) el.value = row[k] || "";
+  });
+  openModal("entityModal");
+}
+</script>';
+
+    Layout::end();
+    return true;
+}
