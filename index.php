@@ -19,23 +19,48 @@ require_once __DIR__ . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'boot
 require_once __DIR__ . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'Layout.php';
 
 $srcDir = __DIR__ . DIRECTORY_SEPARATOR . 'src';
+$pagesDirs = [];
 $pagesDir = $srcDir . DIRECTORY_SEPARATOR . 'Pages';
-if (!is_dir($pagesDir)) {
-    foreach (scandir($srcDir) ?: [] as $entry) {
-        if ($entry !== '.' && $entry !== '..'
-            && strcasecmp($entry, 'Pages') === 0
-            && is_dir($srcDir . DIRECTORY_SEPARATOR . $entry)) {
-            $pagesDir = $srcDir . DIRECTORY_SEPARATOR . $entry;
-            break;
+
+foreach (scandir($srcDir) ?: [] as $entry) {
+    if ($entry !== '.' && $entry !== '..'
+        && strcasecmp($entry, 'Pages') === 0
+        && is_dir($srcDir . DIRECTORY_SEPARATOR . $entry)) {
+        $candidate = $srcDir . DIRECTORY_SEPARATOR . $entry;
+        $pagesDirs[] = $candidate;
+        if ($candidate === $pagesDir) {
+            array_unshift($pagesDirs, $candidate);
+            $pagesDirs = array_values(array_unique($pagesDirs));
         }
     }
 }
-if (!is_dir($pagesDir)) {
+if ($pagesDirs === []) {
     throw new RuntimeException('Required application directory is missing: src/Pages');
+}
+$pagesDir = $pagesDirs[0];
+
+$authCandidates = [];
+foreach ($pagesDirs as $candidateDir) {
+    foreach (scandir($candidateDir) ?: [] as $entry) {
+        if (strcasecmp($entry, 'auth.php') === 0
+            && is_file($candidateDir . DIRECTORY_SEPARATOR . $entry)) {
+            $authCandidates[] = $candidateDir . DIRECTORY_SEPARATOR . $entry;
+        }
+    }
+}
+foreach ($authCandidates as $authPath) {
+    require_once $authPath;
+    if (function_exists('handleAuthRoutes')) {
+        break;
+    }
+}
+if (!function_exists('handleAuthRoutes')) {
+    throw new RuntimeException(
+        'Authentication routes could not be loaded. Expected a src/Pages/auth.php file defining handleAuthRoutes().'
+    );
 }
 
 $pageFiles = [
-    'auth.php',
     'dashboard.php',
     'entities.php',
     'purchases.php',
@@ -66,9 +91,6 @@ foreach ($pageFiles as $pageFile) {
 
 $route = currentRoute();
 
-if (!function_exists('handleAuthRoutes')) {
-    throw new RuntimeException('Authentication routes could not be loaded.');
-}
 if (handleAuthRoutes($route)) {
     exit;
 }

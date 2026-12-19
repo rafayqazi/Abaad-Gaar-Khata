@@ -17,7 +17,7 @@ function handleAuthRoutes(string $route): bool
         $success = '';
         $mode = $_GET['mode'] ?? 'login';
 
-        if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+        if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
             verifyCsrf();
             $action = $_POST['action'] ?? 'login';
             if ($action === 'register') {
