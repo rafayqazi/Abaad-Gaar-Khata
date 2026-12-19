@@ -41,7 +41,9 @@ final class CsvStore
     {
         $dir = self::dir();
         if (!is_dir($dir)) {
-            mkdir($dir, 0775, true);
+            if (!@mkdir($dir, 0755, true) && !is_dir($dir)) {
+                throw new RuntimeException('Cannot create storage directory: ' . $dir . ' (check folder permissions).');
+            }
         }
     }
 
@@ -101,9 +103,9 @@ final class CsvStore
         $headers = $headers ?? (self::SCHEMAS[$table] ?? (empty($rows) ? ['id'] : array_keys($rows[0])));
         $path = self::path($table);
         $tmp = $path . '.tmp.' . bin2hex(random_bytes(4));
-        $handle = fopen($tmp, 'wb');
+        $handle = @fopen($tmp, 'wb');
         if (!$handle) {
-            throw new RuntimeException('Unable to open temporary CSV file for ' . $table);
+            throw new RuntimeException('Unable to write CSV file in ' . self::dir() . ' for table "' . $table . '" (check folder permissions).');
         }
         flock($handle, LOCK_EX);
         fputcsv($handle, $headers);

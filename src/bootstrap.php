@@ -1,8 +1,8 @@
 <?php
 declare(strict_types=1);
 
-if (session_status() === PHP_SESSION_NONE) {
-    session_start();
+if (session_status() === PHP_SESSION_NONE && !headers_sent()) {
+    @session_start();
 }
 
 const APP_TITLE = 'Abadgaar Khata';
@@ -74,7 +74,7 @@ function currentRoute(): string
     return $route === '//' ? '/' : $route;
 }
 
-function redirect(string $path): never
+function redirect(string $path): void
 {
     $base = appBase();
     $target = $path === '/' ? $base : $base . ltrim($path, '/');
