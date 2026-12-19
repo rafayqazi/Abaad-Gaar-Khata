@@ -36,9 +36,6 @@ See [DESIGN-VISUAL-SYSTEM.md](./DESIGN-VISUAL-SYSTEM.md) for browser-observed co
 | `/pos-flour` | POS flour sales |
 | `/gana-sale` | Gana special sale |
 | `/employees` | Employees |
-| `/receivable-payable` | Receivable/payable |
-| `/bank-accounts` | Bank accounts |
-| `/cash-flow` | Cash flow |
 | `/expenses` | Expenses |
 | `/reports` | Reports |
 | `/recycle-bin` | Recycle bin |

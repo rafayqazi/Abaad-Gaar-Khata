@@ -5,7 +5,7 @@ final class CsvStore
 {
     public const SCHEMAS = [
         'users' => ['id', 'email', 'password_hash', 'name', 'role', 'status', 'created_at', 'updated_at'],
-        'suppliers' => ['id', 'name', 'phone', 'address', 'opening_balance', 'notes', 'active', 'created_at', 'updated_at'],
+        'suppliers' => ['id', 'party_type', 'name', 'phone', 'address', 'opening_balance', 'notes', 'active', 'created_at', 'updated_at'],
         'customers' => ['id', 'name', 'phone', 'address', 'opening_balance', 'notes', 'active', 'created_at', 'updated_at'],
         'vehicles' => ['id', 'name', 'registration_number', 'description', 'color', 'active', 'created_at', 'updated_at'],
         'employees' => ['id', 'name', 'phone', 'email', 'address', 'designation', 'salary', 'joined_date', 'status', 'notes', 'active', 'created_at', 'updated_at'],

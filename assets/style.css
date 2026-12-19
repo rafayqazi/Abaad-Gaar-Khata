@@ -148,6 +148,11 @@ button, input, select, textarea { font-family: inherit; font-size: 14px; }
   background: var(--gold);
 }
 .nav-item.active svg { color: var(--gold); }
+.nav-item.nav-subitem {
+  margin-left: 18px;
+  width: calc(100% - 18px);
+  font-size: 12.5px;
+}
 
 .sidebar-footer {
   padding: 12px;

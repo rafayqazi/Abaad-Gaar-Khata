@@ -4,11 +4,24 @@ declare(strict_types=1);
 function handleEntityRoute(string $route): bool
 {
     $configs = [
+        '/farmers' => [
+            'table' => 'suppliers',
+            'title' => 'Add Farmers',
+            'singular' => 'Farmer',
+            'subtitle' => 'Add farmers and open their account ledgers',
+            'fields' => [
+                'name' => ['Name', 'text', true],
+                'phone' => ['Phone', 'text', false],
+                'address' => ['Address', 'text', false],
+                'opening_balance' => ['Opening Balance (Rs.)', 'number', false],
+                'notes' => ['Notes', 'text', false],
+            ],
+        ],
         '/suppliers' => [
             'table' => 'suppliers',
-            'title' => 'Farmers',
-            'singular' => 'Farmer',
-            'subtitle' => 'Manage wheat farmers and their ledgers',
+            'title' => 'Add Suppliers',
+            'singular' => 'Supplier',
+            'subtitle' => 'Add suppliers and open their account ledgers',
             'fields' => [
                 'name' => ['Name', 'text', true],
                 'phone' => ['Phone', 'text', false],
@@ -162,6 +175,9 @@ function handleEntityRoute(string $route): bool
                 setFlash('Name is required.', 'error');
                 redirect($slug);
             }
+            if ($table === 'suppliers') {
+                $data['party_type'] = $route === '/farmers' ? 'farmer' : 'supplier';
+            }
             CsvStore::insert($table, $data);
             setFlash($cfg['singular'] . ' created.');
             redirect($slug);
@@ -169,6 +185,13 @@ function handleEntityRoute(string $route): bool
     }
 
     $rows = CsvStore::read($table);
+    if ($table === 'suppliers' && in_array($route, ['/farmers', '/suppliers'], true)) {
+        $partyType = $route === '/farmers' ? 'farmer' : 'supplier';
+        $rows = array_values(array_filter($rows, function (array $row) use ($partyType): bool {
+            $rowType = (string)($row['party_type'] ?? '');
+            return $rowType === $partyType || ($rowType === '' && $partyType === 'supplier');
+        }));
+    }
     $supplierStats = $table === 'suppliers' ? Services::getAllSupplierStats() : [];
     $customerStats = $table === 'customers' ? Services::getAllCustomerStats() : [];
     $vehicleStats = $table === 'vehicles' ? Services::getAllVehicleStats() : [];
@@ -314,7 +337,7 @@ function handleEntityRoute(string $route): bool
             $initial = strtoupper(substr($name !== '' ? $name : '?', 0, 1));
             $searchTxt = strtolower($name . ' ' . ($r['phone'] ?? '') . ' ' . ($r['registration_number'] ?? '') . ' ' . ($r['designation'] ?? ''));
 
-            echo '<article class="entity-card" data-search-item data-search-text="' . h($searchTxt) . '">';
+            echo '<article class="entity-card" data-search-item data-search-text="' . h($searchTxt) . '" onclick="if(!event.target.closest(\'button,a,form\'))window.location.href=\'' . h($slug . '?view=' . $id) . '\'" style="cursor:pointer">';
             echo '<div class="entity-head"><div class="avatar"' . (!empty($r['color']) ? ' style="background:' . h($r['color']) . '"' : '') . '>' . h($initial) . '</div>';
             echo '<div class="entity-title"><strong>' . h($name) . '</strong>';
             if ($table === 'vehicles') {

@@ -54,12 +54,14 @@ final class Layout
                 ['/', 'Dashboard', 'layout-dashboard'],
             ],
             'Procurement & Sales' => [
-                ['/suppliers', 'Farmers', 'users'],
                 ['/purchases', 'Purchase', 'shopping-cart'],
                 ['/gana-purchase', 'Gana Purchase', 'wheat'],
-                ['/flour-inventory', 'Final Inventory', 'package'],
                 ['/gana-inventory', 'Gana Inventory', 'sprout'],
-                ['/vehicles', 'Vehicles', 'truck'],
+            ],
+            'Master Records' => [
+                ['/farmers', 'Add Farmers', 'plus'],
+                ['/suppliers', 'Add Suppliers', 'plus'],
+                ['/vehicles', 'Add Vehicles', 'truck'],
             ],
             'Sales' => [
                 ['/customers', 'Customers', 'contact'],
@@ -122,10 +124,14 @@ final class Layout
         foreach (self::navGroups() as $groupLabel => $items) {
             echo '<div class="nav-group-label">' . h($groupLabel) . '</div>';
             foreach ($items as [$path, $label, $icon]) {
-                $isActive = ($active === $path)
+                $basePath = explode('?', $path, 2)[0];
+                $isActive = ($active === $basePath)
                     || ($path === '/pos-flour' && $active === '/sales')
                     || ($path === '/flour-inventory' && $active === '/inventory');
                 $cls = $isActive ? 'nav-item active' : 'nav-item';
+                if (in_array($path, ['/farmers', '/suppliers'], true)) {
+                    $cls .= ' nav-subitem';
+                }
                 $href = $path === '/' ? './' : ltrim($path, '/');
                 echo '<a class="' . $cls . '" href="' . h($href) . '" title="' . h($label) . '">' . self::icon($icon, 17) . '<span>' . h($label) . '</span></a>';
             }
