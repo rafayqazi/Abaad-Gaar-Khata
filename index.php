@@ -17,19 +17,58 @@ set_exception_handler(function (Throwable $e): void {
 
 require_once __DIR__ . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'bootstrap.php';
 require_once __DIR__ . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'Layout.php';
-require_once __DIR__ . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'Pages' . DIRECTORY_SEPARATOR . 'auth.php';
-require_once __DIR__ . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'Pages' . DIRECTORY_SEPARATOR . 'dashboard.php';
-require_once __DIR__ . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'Pages' . DIRECTORY_SEPARATOR . 'entities.php';
-require_once __DIR__ . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'Pages' . DIRECTORY_SEPARATOR . 'purchases.php';
-require_once __DIR__ . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'Pages' . DIRECTORY_SEPARATOR . 'pos_sales.php';
-require_once __DIR__ . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'Pages' . DIRECTORY_SEPARATOR . 'inventory.php';
-require_once __DIR__ . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'Pages' . DIRECTORY_SEPARATOR . 'gana.php';
-require_once __DIR__ . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'Pages' . DIRECTORY_SEPARATOR . 'finance.php';
-require_once __DIR__ . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'Pages' . DIRECTORY_SEPARATOR . 'reports.php';
-require_once __DIR__ . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'Pages' . DIRECTORY_SEPARATOR . 'system.php';
+
+$srcDir = __DIR__ . DIRECTORY_SEPARATOR . 'src';
+$pagesDir = $srcDir . DIRECTORY_SEPARATOR . 'Pages';
+if (!is_dir($pagesDir)) {
+    foreach (scandir($srcDir) ?: [] as $entry) {
+        if ($entry !== '.' && $entry !== '..'
+            && strcasecmp($entry, 'Pages') === 0
+            && is_dir($srcDir . DIRECTORY_SEPARATOR . $entry)) {
+            $pagesDir = $srcDir . DIRECTORY_SEPARATOR . $entry;
+            break;
+        }
+    }
+}
+if (!is_dir($pagesDir)) {
+    throw new RuntimeException('Required application directory is missing: src/Pages');
+}
+
+$pageFiles = [
+    'auth.php',
+    'dashboard.php',
+    'entities.php',
+    'purchases.php',
+    'pos_sales.php',
+    'inventory.php',
+    'gana.php',
+    'finance.php',
+    'reports.php',
+    'system.php',
+];
+
+foreach ($pageFiles as $pageFile) {
+    $pagePath = $pagesDir . DIRECTORY_SEPARATOR . $pageFile;
+    if (!is_file($pagePath)) {
+        foreach (scandir($pagesDir) ?: [] as $entry) {
+            if (strcasecmp($entry, $pageFile) === 0
+                && is_file($pagesDir . DIRECTORY_SEPARATOR . $entry)) {
+                $pagePath = $pagesDir . DIRECTORY_SEPARATOR . $entry;
+                break;
+            }
+        }
+    }
+    if (!is_file($pagePath)) {
+        throw new RuntimeException('Required application file is missing: src/Pages/' . $pageFile);
+    }
+    require_once $pagePath;
+}
 
 $route = currentRoute();
 
+if (!function_exists('handleAuthRoutes')) {
+    throw new RuntimeException('Authentication routes could not be loaded.');
+}
 if (handleAuthRoutes($route)) {
     exit;
 }
