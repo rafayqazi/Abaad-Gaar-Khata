@@ -84,12 +84,16 @@ function redirect(string $path): void
 
 function isLoggedIn(): bool
 {
-    return !empty($_SESSION['user']);
+    return isset($_SESSION['user']) && is_array($_SESSION['user']) && !empty($_SESSION['user']);
 }
 
 function currentUser(): array
 {
-    return $_SESSION['user'] ?? ['name' => 'Admin', 'role' => 'Administrator', 'email' => 'admin@shahwaiz.local'];
+    $user = $_SESSION['user'] ?? null;
+    if (!is_array($user)) {
+        return ['name' => 'Admin', 'role' => 'Administrator', 'email' => 'admin@shahwaiz.local'];
+    }
+    return $user;
 }
 
 function csrfToken(): string
