@@ -138,9 +138,75 @@ function handleSystemRoutes(string $route): bool
     }
 
     if ($route === '/settings') {
-        if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+        if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
             verifyCsrf();
             $action = $_POST['action'] ?? 'save_settings';
+
+            $isAdmin = strcasecmp((string)(currentUser()['role'] ?? ''), 'Administrator') === 0;
+
+            if (in_array($action, ['create_user', 'reset_user_password', 'toggle_user_status'], true) && !$isAdmin) {
+                setFlash('Only administrators can manage users.', 'error');
+                redirect('settings');
+            }
+
+            if ($action === 'create_user') {
+                $name = trim((string)($_POST['name'] ?? ''));
+                $email = strtolower(trim((string)($_POST['email'] ?? '')));
+                $password = (string)($_POST['password'] ?? '');
+                $role = trim((string)($_POST['role'] ?? 'Staff'));
+                $status = ($_POST['status'] ?? 'active') === 'inactive' ? 'inactive' : 'active';
+                if ($name === '' || $email === '' || strlen($password) < 4) {
+                    setFlash('Name, username/email, and a password of at least 4 characters are required.', 'error');
+                    redirect('settings');
+                }
+                foreach (CsvStore::read('users') as $user) {
+                    if (strcasecmp((string)($user['email'] ?? ''), $email) === 0) {
+                        setFlash('A user with that username/email already exists.', 'error');
+                        redirect('settings');
+                    }
+                }
+                if (!in_array($role, ['Administrator', 'Staff'], true)) {
+                    $role = 'Staff';
+                }
+                CsvStore::insert('users', [
+                    'email' => $email,
+                    'password_hash' => password_hash($password, PASSWORD_DEFAULT),
+                    'name' => $name,
+                    'role' => $role,
+                    'status' => $status,
+                ]);
+                setFlash('User created successfully.');
+                redirect('settings');
+            }
+
+            if ($action === 'reset_user_password') {
+                $id = (string)($_POST['id'] ?? '');
+                $password = (string)($_POST['password'] ?? '');
+                if ($id === '' || strlen($password) < 4) {
+                    setFlash('A password of at least 4 characters is required.', 'error');
+                    redirect('settings');
+                }
+                if (CsvStore::find('users', $id) === null) {
+                    setFlash('User not found.', 'error');
+                    redirect('settings');
+                }
+                CsvStore::update('users', $id, ['password_hash' => password_hash($password, PASSWORD_DEFAULT)]);
+                setFlash('User password reset successfully.');
+                redirect('settings');
+            }
+
+            if ($action === 'toggle_user_status') {
+                $id = (string)($_POST['id'] ?? '');
+                $user = CsvStore::find('users', $id);
+                if ($user === null) {
+                    setFlash('User not found.', 'error');
+                    redirect('settings');
+                }
+                $newStatus = (($user['status'] ?? 'active') === 'active') ? 'inactive' : 'active';
+                CsvStore::update('users', $id, ['status' => $newStatus]);
+                setFlash('User status updated.');
+                redirect('settings');
+            }
 
             if ($action === 'backup_zip') {
                 $zipPath = tempnam(sys_get_temp_dir(), 'st_bak_');
@@ -234,6 +300,40 @@ function handleSystemRoutes(string $route): bool
         echo '</div>';
         echo '<div class="form-actions"><button type="submit" class="btn-primary">Save Settings</button></div>';
         echo '</form></section>';
+
+        if (strcasecmp((string)(currentUser()['role'] ?? ''), 'Administrator') === 0) {
+            $users = CsvStore::read('users');
+            echo '<section class="panel" style="margin-bottom:18px">';
+            echo '<h3 style="margin-top:0">Users</h3>';
+            echo '<p style="margin:0 0 14px;color:var(--muted);font-size:13.5px">Create admin or staff accounts and reset their passwords.</p>';
+            echo '<form method="post" style="display:grid;gap:12px;margin-bottom:18px">';
+            echo '<input type="hidden" name="csrf" value="' . h(csrfToken()) . '"><input type="hidden" name="action" value="create_user">';
+            echo '<div class="form-grid">';
+            echo '<label>Full Name<input type="text" name="name" required></label>';
+            echo '<label>Username or Email<input type="text" name="email" required></label>';
+            echo '<label>Password<input type="password" name="password" minlength="4" required></label>';
+            echo '<label>Role<select name="role"><option value="Staff">Staff</option><option value="Administrator">Administrator</option></select></label>';
+            echo '<label>Status<select name="status"><option value="active">Active</option><option value="inactive">Inactive</option></select></label>';
+            echo '</div>';
+            echo '<div class="form-actions"><button type="submit" class="btn-primary">Create User</button></div>';
+            echo '</form>';
+
+            echo '<div class="table-wrap"><table><thead><tr><th>Name</th><th>Username / Email</th><th>Role</th><th>Status</th><th>Actions</th></tr></thead><tbody>';
+            foreach ($users as $user) {
+                echo '<tr><td>' . h($user['name'] ?? '') . '</td><td>' . h($user['email'] ?? '') . '</td><td>' . h($user['role'] ?? '') . '</td>';
+                echo '<td><span class="badge ' . (($user['status'] ?? 'active') === 'active' ? 'green' : 'gray') . '">' . h(ucfirst((string)($user['status'] ?? 'active'))) . '</span></td>';
+                echo '<td style="display:flex;gap:6px;align-items:center">';
+                echo '<form method="post" style="display:flex;gap:6px" onsubmit="return this.password.value.length >= 4">';
+                echo '<input type="hidden" name="csrf" value="' . h(csrfToken()) . '"><input type="hidden" name="action" value="reset_user_password"><input type="hidden" name="id" value="' . h($user['id']) . '">';
+                echo '<input type="password" name="password" minlength="4" placeholder="New password" required style="max-width:150px">';
+                echo '<button type="submit" class="btn-muted">Reset Password</button></form>';
+                echo '<form method="post" style="display:inline"><input type="hidden" name="csrf" value="' . h(csrfToken()) . '"><input type="hidden" name="action" value="toggle_user_status"><input type="hidden" name="id" value="' . h($user['id']) . '">';
+                echo '<button type="submit" class="btn-muted">' . (($user['status'] ?? 'active') === 'active' ? 'Deactivate' : 'Activate') . '</button></form>';
+                echo '</td></tr>';
+            }
+            echo '</tbody></table></div>';
+            echo '</section>';
+        }
 
         echo '<section class="panel"><h3>Database Backup &amp; Restore (CSV ZIP)</h3>';
         echo '<p style="margin:0 0 14px;color:var(--muted);font-size:13.5px">Download a 1-click ZIP backup of all CSV database files, or restore your data from a previously exported ZIP backup.</p>';
