@@ -16,44 +16,14 @@ function handleAuthRoutes(string $route): bool
         $error = '';
         $success = '';
         $mode = $_GET['mode'] ?? 'login';
+        if ($mode === 'register') {
+            $mode = 'login';
+        }
 
         if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
             verifyCsrf();
             $action = $_POST['action'] ?? 'login';
-            if ($action === 'register') {
-                $name = trim((string)($_POST['name'] ?? ''));
-                $username = strtolower(trim((string)($_POST['username'] ?? '')));
-                $pass = (string)($_POST['password'] ?? '');
-                if ($name === '' || $username === '' || strlen($pass) < 4) {
-                    $error = 'Please enter full name, username/email, and password (min 4 characters).';
-                    $mode = 'register';
-                } else {
-                    $users = CsvStore::read('users');
-                    foreach ($users as $u) {
-                        if (strtolower((string)$u['email']) === $username) {
-                            $error = 'An account with this username already exists.';
-                            $mode = 'register';
-                            break;
-                        }
-                    }
-                    if ($error === '') {
-                        $user = CsvStore::insert('users', [
-                            'email' => $username,
-                            'password_hash' => password_hash($pass, PASSWORD_DEFAULT),
-                            'name' => $name,
-                            'role' => 'Staff',
-                            'status' => 'active',
-                        ]);
-                        $_SESSION['user'] = [
-                            'id' => $user['id'],
-                            'name' => $user['name'],
-                            'email' => $user['email'],
-                            'role' => $user['role'],
-                        ];
-                        redirect('/');
-                    }
-                }
-            } elseif ($action === 'forgot') {
+            if ($action === 'forgot') {
                 $success = 'Please contact your system administrator to reset your account password.';
                 $mode = 'forgot';
             } else {
@@ -107,18 +77,7 @@ function handleAuthRoutes(string $route): bool
 
         // Right form panel
         echo '<div class="login-form-panel">';
-        if ($mode === 'register') {
-            echo '<div class="login-header"><h1>Create account</h1><p>Register a new staff account</p></div>';
-            if ($error !== '') echo '<div class="toast error">' . h($error) . '</div>';
-            echo '<form method="post" class="login-form" autocomplete="off">';
-            echo '<input type="hidden" name="csrf" value="' . h(csrfToken()) . '"><input type="hidden" name="action" value="register">';
-            echo '<label>Full Name<div class="input-icon-wrap">' . Layout::icon('users', 16) . '<input type="text" name="name" placeholder="Enter full name" required></div></label>';
-            echo '<label>Username or Email<div class="input-icon-wrap">' . Layout::icon('contact', 16) . '<input type="text" name="username" placeholder="Choose a username" required></div></label>';
-            echo '<label>Password<div class="input-icon-wrap">' . Layout::icon('settings', 16) . '<input type="password" name="password" id="loginPass" placeholder="Create password" minlength="4" required><button type="button" class="pass-toggle" onclick="togglePass()" aria-label="Show password">' . Layout::icon('eye', 16) . '</button></div></label>';
-            echo '<button class="btn-primary login-submit" type="submit">Create Account</button>';
-            echo '</form>';
-            echo '<div class="login-links" style="justify-content:center"><a href="login">Back to Sign in</a></div>';
-        } elseif ($mode === 'forgot') {
+        if ($mode === 'forgot') {
             echo '<div class="login-header"><h1>Reset password</h1><p>Enter your username or email to request a reset</p></div>';
             if ($success !== '') echo '<div class="toast">' . h($success) . '</div>';
             echo '<form method="post" class="login-form">';
@@ -136,8 +95,7 @@ function handleAuthRoutes(string $route): bool
             echo '<label>Password<div class="input-icon-wrap">' . Layout::icon('settings', 16) . '<input type="password" name="password" id="loginPass" placeholder="Enter password" required><button type="button" class="pass-toggle" onclick="togglePass()" aria-label="Show password">' . Layout::icon('eye', 16) . '</button></div></label>';
             echo '<button class="btn-primary login-submit" type="submit">Log in</button>';
             echo '</form>';
-            echo '<div class="login-divider"><span>or</span></div>';
-            echo '<div class="login-links"><a href="login?mode=forgot">Forgot password?</a><a href="login?mode=register">Create account</a></div>';
+            echo '<div class="login-links" style="justify-content:center"><a href="login?mode=forgot">Forgot password?</a></div>';
         }
         echo '</div></div>';
         echo '<script>
