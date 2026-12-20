@@ -59,8 +59,8 @@ final class Layout
                 ['/gana-inventory', 'Gana Inventory', 'sprout'],
             ],
             'Master Records' => [
-                ['/farmers', 'Add Farmers', 'plus'],
-                ['/suppliers', 'Add Suppliers', 'plus'],
+                ['/farmers', 'Add Farmers', 'users'],
+                ['/suppliers', 'Add Suppliers', 'contact'],
                 ['/vehicles', 'Add Vehicles', 'truck'],
             ],
             'Sales' => [
@@ -127,9 +127,6 @@ final class Layout
                     || ($path === '/pos-flour' && $active === '/sales')
                     || ($path === '/flour-inventory' && $active === '/inventory');
                 $cls = $isActive ? 'nav-item active' : 'nav-item';
-                if (in_array($path, ['/farmers', '/suppliers'], true)) {
-                    $cls .= ' nav-subitem';
-                }
                 $href = $path === '/' ? './' : ltrim($path, '/');
                 echo '<a class="' . $cls . '" href="' . h($href) . '" title="' . h($label) . '">' . self::icon($icon, 17) . '<span>' . h($label) . '</span></a>';
             }
