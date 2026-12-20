@@ -80,6 +80,31 @@ function handleSystemRoutes(string $route): bool
                 @unlink($zipPath);
                 exit;
             }
+            if ($action === 'format_database') {
+                $isAdmin = strcasecmp((string)(currentUser()['role'] ?? ''), 'Administrator') === 0;
+                if (!$isAdmin) {
+                    setFlash('Only administrators can format the software database.', 'error');
+                    redirect('backup');
+                }
+
+                $password = (string)($_POST['login_password'] ?? '');
+                $confirmation = trim((string)($_POST['format_confirmation'] ?? ''));
+                $sessionUser = currentUser();
+                $account = CsvStore::find('users', (string)($sessionUser['id'] ?? ''));
+                if ($confirmation !== 'FORMAT' || $password === '' || $account === null
+                    || !password_verify($password, (string)($account['password_hash'] ?? ''))) {
+                    setFlash('Format cancelled. Enter your login password correctly and type FORMAT to confirm.', 'error');
+                    redirect('backup');
+                }
+
+                foreach (CsvStore::SCHEMAS as $table => $headers) {
+                    CsvStore::write($table, [], $headers);
+                }
+                CsvStore::write('users', [$account], CsvStore::SCHEMAS['users']);
+
+                setFlash('Software database formatted successfully. Application records were removed.');
+                redirect('backup');
+            }
             if ($action === 'restore_zip') {
                 $file = $_FILES['backup_zip'] ?? null;
                 if (!$file || ($file['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
@@ -132,7 +157,43 @@ function handleSystemRoutes(string $route): bool
         echo '<h3 style="margin:0">Restore from ZIP Backup</h3><input type="file" name="backup_zip" accept=".zip" required style="background:#fff;padding:8px;border-radius:8px;border:1px solid var(--border)">';
         echo '<div><button type="submit" class="btn-muted">' . Layout::icon('rotate-ccw', 16) . ' Restore Database</button></div>';
         echo '</form>';
-        echo '</div></section>';
+        if (strcasecmp((string)(currentUser()['role'] ?? ''), 'Administrator') === 0) {
+            echo '<div style="background:rgba(239,68,68,0.08);padding:20px;border-radius:12px;display:grid;gap:12px">';
+            echo '<h3 style="margin:0;color:#991B1B">Format Software Database</h3>';
+            echo '<p style="margin:0;font-size:13.5px;color:var(--muted)">Permanently remove all application records. Your currently logged-in administrator account will be kept so you can log in again.</p>';
+            echo '<div><button type="button" class="btn-danger" onclick="document.getElementById(\'formatDatabaseModal\').showModal()">' . Layout::icon('trash2', 16) . ' Format Database</button></div>';
+            echo '</div>';
+        }
+        echo '</div>';
+        echo '<form id="formatDatabaseForm" method="post" style="display:none">';
+        echo '<input type="hidden" name="csrf" value="' . h(csrfToken()) . '">';
+        echo '<input type="hidden" name="action" value="format_database">';
+        echo '<input type="hidden" name="login_password" id="formatLoginPassword">';
+        echo '<input type="hidden" name="format_confirmation" id="formatConfirmation">';
+        echo '</form>';
+        echo '<dialog class="modal" id="formatDatabaseModal">';
+        echo '<div class="modal-head"><h2>Format Software Database</h2></div>';
+        echo '<form onsubmit="submitDatabaseFormat(event)" style="display:grid">';
+        echo '<p style="margin:0;color:var(--muted);line-height:1.5">This permanently removes all application data except your current administrator account.</p>';
+        echo '<label>Login Password<input type="password" id="formatPasswordInput" required autocomplete="current-password" placeholder="Enter login password"></label>';
+        echo '<label>Type FORMAT to confirm<input type="text" id="formatConfirmInput" required autocomplete="off" placeholder="FORMAT"></label>';
+        echo '<div class="confirm-actions"><button type="button" class="btn-muted" onclick="closeDatabaseFormat()">Cancel</button><button type="submit" class="btn-danger-solid">Format Database</button></div>';
+        echo '</form></dialog>';
+        echo '<script>
+function closeDatabaseFormat() { document.getElementById("formatDatabaseModal").close(); }
+function submitDatabaseFormat(event) {
+  event.preventDefault();
+  var password = document.getElementById("formatPasswordInput").value;
+  var confirmation = document.getElementById("formatConfirmInput").value.trim();
+  if (!password) { alert("Login password is required."); return; }
+  if (confirmation !== "FORMAT") { alert("Please type FORMAT exactly to confirm."); return; }
+  document.getElementById("formatLoginPassword").value = password;
+  document.getElementById("formatConfirmation").value = confirmation;
+  document.getElementById("formatDatabaseModal").close();
+  document.getElementById("formatDatabaseForm").submit();
+}
+</script>';
+        echo '</section>';
         Layout::end();
         return true;
     }

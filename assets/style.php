@@ -157,6 +157,21 @@ button, input, select, textarea { font-family: inherit; font-size: 14px; }
   border-top: 1px solid rgba(230, 199, 96, 0.12);
 }
 .logout-link:hover { color: #FCA5A5; background: rgba(239, 68, 68, 0.16); transform: none; }
+.software-footer {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  padding: 8px 16px;
+  border-top: 1px solid var(--border);
+  color: var(--muted);
+  background: rgba(255, 255, 255, 0.72);
+  text-align: center;
+  font-size: 10px;
+  line-height: 1.3;
+}
+.software-footer strong { color: var(--text); font-weight: 700; }
 .drawer-backdrop {
   display: none; position: fixed; inset: 0; background: rgba(6, 48, 25, 0.5); backdrop-filter: blur(2px); z-index: 35;
 }
@@ -798,7 +813,7 @@ dialog.confirm-modal { width: min(410px, calc(100% - 28px)); padding: 26px; text
 
 @media print {
   body { background: #fff !important; background-image: none !important; }
-  .sidebar, .topbar, .mobile-bottom-nav, .no-print, .period-bar, .toolbar, .page-actions, .toast-stack { display: none !important; }
+  .sidebar, .topbar, .mobile-bottom-nav, .software-footer, .no-print, .period-bar, .toolbar, .page-actions, .toast-stack { display: none !important; }
   .app { margin-left: 0 !important; }
   .main-content { padding: 0 !important; max-width: none !important; }
   .panel, .table-wrap, .kpi-card { box-shadow: none !important; border: 1px solid #ccc !important; }

@@ -55,23 +55,6 @@ function handleEntityRoute(string $route): bool
                 'color' => ['Card Color', 'color', false],
             ],
         ],
-        '/employees' => [
-            'table' => 'employees',
-            'title' => 'Employees',
-            'singular' => 'Employee',
-            'subtitle' => 'Manage staff & payroll',
-            'fields' => [
-                'name' => ['Name', 'text', true],
-                'designation' => ['Role / Designation', 'text', false],
-                'salary' => ['Monthly Salary (Rs.)', 'number', false],
-                'phone' => ['Phone', 'text', false],
-                'email' => ['Email', 'email', false],
-                'address' => ['Address', 'text', false],
-                'joined_date' => ['Joined Date', 'date', false],
-                'status' => ['Status', 'text', false],
-                'notes' => ['Notes', 'text', false],
-            ],
-        ],
     ];
 
     if (!isset($configs[$route])) {

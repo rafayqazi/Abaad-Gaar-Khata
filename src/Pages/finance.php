@@ -3,6 +3,9 @@ declare(strict_types=1);
 
 function handleFinanceRoutes(string $route): bool
 {
+    if ($route === '/cash-flow') {
+        return false;
+    }
     if ($route === '/receivable-payable') {
         if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             verifyCsrf();

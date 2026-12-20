@@ -64,7 +64,6 @@ $pageFiles = [
     'dashboard.php',
     'entities.php',
     'purchases.php',
-    'pos_sales.php',
     'inventory.php',
     'gana.php',
     'finance.php',
@@ -107,7 +106,6 @@ if ($route === '/') {
 $handlers = [
     'handleEntityRoute',
     'handlePurchasesRoute',
-    'handlePosSalesRoute',
     'handleInventoryRoute',
     'handleGanaRoutes',
     'handleFinanceRoutes',

@@ -53,6 +53,8 @@ function handleAuthRoutes(string $route): bool
 
         echo '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">';
         echo '<base href="' . h($base) . '"><title>Login - ' . h($company) . '</title>';
+        $favicon = !empty($settings['company_logo']) ? $settings['company_logo'] : 'assets/favicon.svg';
+        echo '<link rel="icon" href="' . h($favicon) . '">';
         echo '<link rel="stylesheet" href="assets/style.php?v=8"></head>';
         echo '<body class="login-body">';
         echo '<div class="login-shell">';
@@ -70,6 +72,7 @@ function handleAuthRoutes(string $route): bool
         echo '</div>';
         echo '<div class="login-brand-foot login-credit">';
         echo '<span>Developed by <strong>Abdul Rafay Qazi</strong></span>';
+        echo '<span>WP: 03710273699 &nbsp;|&nbsp; 03000358189</span>';
         echo '</div>';
         echo '</div>';
 

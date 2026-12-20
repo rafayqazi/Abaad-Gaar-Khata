@@ -59,22 +59,17 @@ final class Layout
                 ['/gana-inventory', 'Gana Inventory', 'sprout'],
             ],
             'Master Records' => [
-                ['/farmers', 'Add Farmers', 'users'],
-                ['/suppliers', 'Add Suppliers', 'contact'],
-                ['/vehicles', 'Add Vehicles', 'truck'],
+                ['/farmers', 'Farmers', 'users'],
+                ['/suppliers', 'Suppliers', 'contact'],
+                ['/vehicles', 'Vehicles', 'truck'],
             ],
             'Sales' => [
                 ['/customers', 'Customers', 'contact'],
-                ['/pos-flour', 'POS Sales', 'shopping-bag'],
                 ['/gana-sale', 'Gana Sale', 'leaf'],
-            ],
-            'HR' => [
-                ['/employees', 'Employees', 'briefcase'],
             ],
             'Finance' => [
                 ['/receivable-payable', 'Receivable & Payable', 'arrow-left-right'],
                 ['/bank-accounts', 'Bank Accounts', 'building2'],
-                ['/cash-flow', 'Cash Flow', 'wallet'],
                 ['/expenses', 'Expenses', 'receipt'],
                 ['/reports', 'Reports', 'file-text'],
             ],
@@ -99,6 +94,8 @@ final class Layout
         echo '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">';
         echo '<base href="' . h($base) . '">';
         echo '<title>' . h($title) . ' - ' . h($companyName) . '</title>';
+        $favicon = !empty($settings['company_logo']) ? $settings['company_logo'] : 'assets/favicon.svg';
+        echo '<link rel="icon" href="' . h($favicon) . '">';
         echo '<link rel="stylesheet" href="assets/style.php?v=8">';
         echo '</head><body>';
         echo '<script>if(localStorage.getItem("sidebarCollapsed")==="1"&&window.innerWidth>900)document.body.classList.add("sidebar-collapsed");</script>';
@@ -124,7 +121,6 @@ final class Layout
             foreach ($items as [$path, $label, $icon]) {
                 $basePath = explode('?', $path, 2)[0];
                 $isActive = ($active === $basePath)
-                    || ($path === '/pos-flour' && $active === '/sales')
                     || ($path === '/flour-inventory' && $active === '/inventory');
                 $cls = $isActive ? 'nav-item active' : 'nav-item';
                 $href = $path === '/' ? './' : ltrim($path, '/');
@@ -132,7 +128,9 @@ final class Layout
             }
         }
         echo '</nav>';
-        echo '<div class="sidebar-footer"><a class="nav-item logout-link" href="logout" title="Logout">' . self::icon('log-out', 17) . '<span>Logout</span></a></div>';
+        echo '<div class="sidebar-footer">';
+        echo '<a class="nav-item logout-link" href="logout" title="Logout">' . self::icon('log-out', 17) . '<span>Logout</span></a>';
+        echo '</div>';
         echo '</aside>';
 
         echo '<div class="app">';
@@ -166,7 +164,9 @@ final class Layout
             ['/customers', 'Customers', 'contact'],
             ['/reports', 'Reports', 'file-text'],
         ];
-        echo '</main></div>';
+        echo '</main>';
+        echo '<footer class="software-footer"><span>Developed by <strong>Abdul Rafay Qazi</strong></span><span>WP: 03710273699 &nbsp;|&nbsp; 03000358189</span></footer>';
+        echo '</div>';
         echo '<nav class="mobile-bottom-nav">';
         foreach ($mobileNav as [$path, $label, $icon]) {
             $href = $path === '/' ? './' : ltrim($path, '/');

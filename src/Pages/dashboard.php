@@ -15,7 +15,6 @@ function handleDashboardRoute(): void
     echo '<div class="dash-sec-body"><div class="quick-grid">';
     $quicks = [
         ['New Purchase', 'purchases', 'shopping-cart'],
-        ['New Sale', 'pos-flour', 'shopping-bag'],
         ['Add Supplier', 'suppliers', 'users'],
         ['Add Customer', 'customers', 'contact'],
     ];
