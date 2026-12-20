@@ -53,9 +53,7 @@ function handleAuthRoutes(string $route): bool
 
         echo '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">';
         echo '<base href="' . h($base) . '"><title>Login - ' . h($company) . '</title>';
-        echo '<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>';
-        echo '<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet">';
-        echo '<link rel="stylesheet" href="assets/style.css?v=7"></head>';
+        echo '<link rel="stylesheet" href="assets/style.php?v=8"></head>';
         echo '<body class="login-body">';
         echo '<div class="login-shell">';
 

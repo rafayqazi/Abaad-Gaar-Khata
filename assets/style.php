@@ -1,3 +1,7 @@
+<?php
+header('Content-Type: text/css; charset=utf-8');
+header('X-Content-Type-Options: nosniff');
+?>
 /* ===== Original Brand Palette (Preserved) ===== */
 :root {
   --canvas: #FDFBF7;
