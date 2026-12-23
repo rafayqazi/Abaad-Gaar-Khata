@@ -30,7 +30,6 @@ See [DESIGN-VISUAL-SYSTEM.md](./DESIGN-VISUAL-SYSTEM.md) for browser-observed co
 | `/purchases` | Wheat purchase invoices |
 | `/gana-purchase` | Gana special purchase |
 | `/flour-inventory` | Final/flour inventory |
-| `/gana-inventory` | Gana inventory |
 | `/vehicles` | Vehicles |
 | `/customers` | Customers |
 | `/pos-flour` | POS flour sales |
@@ -151,7 +150,7 @@ UI wording indicates:
 
 `/gana-purchase` is labeled **Gana Special Purchase**.
 
-Observed purpose: buy gana from multiple suppliers in one composite invoice; payments are tracked via the Gana Inventory ledger.
+Observed purpose: buy gana from multiple suppliers in one composite invoice.
 
 ### Gana sale
 
@@ -243,7 +242,7 @@ Sensitive account credentials should not be stored in this folder or source cont
 
 ## Additional screenshot/module verification
 
-The supplied sidebar screenshots were checked against live routes. Gana Sale, Employees, Receivable & Payable, Bank Accounts, Cash Flow, Expenses, Reports, Recycle Bin, Settings, Final Inventory, Gana Inventory, and Vehicles were inspected.
+The supplied sidebar screenshots were checked against live routes. Gana Sale, Employees, Receivable & Payable, Bank Accounts, Cash Flow, Expenses, Reports, Recycle Bin, Settings, Final Inventory, and Vehicles were inspected.
 
 Create dialogs for Employees, Vehicles, Expenses, Cash Transactions, Banks, Flour Products, Gana Products, and Gana Sales were opened and their fields recorded without submission.
 

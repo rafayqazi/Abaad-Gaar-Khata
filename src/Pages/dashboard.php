@@ -14,9 +14,8 @@ function handleDashboardRoute(): void
     echo '<button type="button" class="dash-sec-head" onclick="toggleDashSection(\'quick\')"><span>Quick Actions</span>' . Layout::icon('chevron-down', 17) . '</button>';
     echo '<div class="dash-sec-body"><div class="quick-grid">';
     $quicks = [
-        ['New Purchase', 'purchases', 'shopping-cart'],
+        ['New Purchase', 'gana-purchase', 'shopping-cart'],
         ['Add Supplier', 'suppliers', 'users'],
-        ['Add Customer', 'customers', 'contact'],
     ];
     foreach ($quicks as [$label, $href, $icon]) {
         echo '<a class="quick-card" href="' . h($href) . '"><span>' . h($label) . '</span><div class="quick-icon">' . Layout::icon($icon, 18) . '</div></a>';

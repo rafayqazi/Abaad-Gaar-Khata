@@ -42,6 +42,7 @@ final class Layout
             'panel-left-close' => '<rect x="3" y="3.5" width="18" height="17" rx="2.5"/><path d="M9 3.5v17"/><path d="m16 14.5-2.5-2.5L16 9.5"/>',
             'chevron-down' => '<path d="m6.5 9.5 5.5 5.5 5.5-5.5"/>',
             'database' => '<ellipse cx="12" cy="5.5" rx="8.5" ry="3"/><path d="M3.5 5.5v13c0 1.7 3.8 3 8.5 3s8.5-1.3 8.5-3v-13"/><path d="M3.5 12c0 1.7 3.8 3 8.5 3s8.5-1.3 8.5-3"/>',
+            'cotton' => '<circle cx="12" cy="9.5" r="3.8"/><circle cx="8" cy="13.5" r="3.5"/><circle cx="16" cy="13.5" r="3.5"/><path d="M12 17v4"/><path d="M9 19.5c1.5 0 2.5-.8 3-2.5.5 1.7 1.5 2.5 3 2.5"/>',
         ];
         $d = $paths[$name] ?? '<circle cx="12" cy="12" r="4"/>';
         return '<svg xmlns="http://www.w3.org/2000/svg" width="' . $size . '" height="' . $size . '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" class="app-icon">' . $d . '</svg>';
@@ -54,18 +55,12 @@ final class Layout
                 ['/', 'Dashboard', 'layout-dashboard'],
             ],
             'Procurement & Sales' => [
-                ['/purchases', 'Purchase', 'shopping-cart'],
-                ['/gana-purchase', 'Gana Purchase', 'wheat'],
-                ['/gana-inventory', 'Gana Inventory', 'sprout'],
+                ['/gana-purchase', storeLabel('Gana Purchase', 'Cotton Purchase'), storeLabel('wheat', 'cotton')],
             ],
             'Master Records' => [
                 ['/farmers', 'Farmers', 'users'],
                 ['/suppliers', 'Suppliers', 'contact'],
                 ['/vehicles', 'Vehicles', 'truck'],
-            ],
-            'Sales' => [
-                ['/customers', 'Customers', 'contact'],
-                ['/gana-sale', 'Gana Sale', 'leaf'],
             ],
             'Finance' => [
                 ['/receivable-payable', 'Receivable & Payable', 'arrow-left-right'],
@@ -96,8 +91,8 @@ final class Layout
         echo '<title>' . h($title) . ' - ' . h($companyName) . '</title>';
         $favicon = !empty($settings['company_logo']) ? $settings['company_logo'] : 'assets/favicon.svg';
         echo '<link rel="icon" href="' . h($favicon) . '">';
-        echo '<link rel="stylesheet" href="assets/style.php?v=8">';
-        echo '</head><body>';
+        echo '<link rel="stylesheet" href="assets/style.php?v=10">';
+        echo '</head><body class="' . (isCottonStore() ? 'store-cotton' : 'store-gana') . '">';
         echo '<script>if(localStorage.getItem("sidebarCollapsed")==="1"&&window.innerWidth>900)document.body.classList.add("sidebar-collapsed");</script>';
 
         echo '<div class="drawer-backdrop" id="drawerBackdrop" onclick="toggleDrawer(false)"></div>';
@@ -107,9 +102,9 @@ final class Layout
         if (!empty($settings['company_logo'])) {
             echo '<img class="brand-logo" src="' . h($settings['company_logo']) . '" alt="Logo">';
         } else {
-            echo '<div class="brand-mark">' . self::icon('leaf', 21) . '</div>';
+            echo '<div class="brand-mark">' . self::icon(storeLabel('leaf', 'cotton'), 21) . '</div>';
         }
-        echo '<div class="brand-text"><strong>' . h($companyName) . '</strong><span>Agriculture ERP</span></div>';
+        echo '<div class="brand-text"><strong>' . h($companyName) . '</strong><span>' . storeLabel('Ganna Store ERP', 'Cotton Store ERP') . '</span></div>';
         echo '</div>';
         echo '<button type="button" class="sidebar-collapse-btn" onclick="toggleSidebarCollapse()" title="Toggle Sidebar">' . self::icon('menu', 18) . '</button>';
         echo '<button type="button" class="drawer-close" onclick="toggleDrawer(false)" aria-label="Close menu">' . self::icon('x', 18) . '</button>';
@@ -138,6 +133,10 @@ final class Layout
         echo '<button type="button" class="menu-btn" onclick="toggleDrawer(true)" aria-label="Open menu">' . self::icon('menu', 20) . '</button>';
         echo '<div class="top-search">' . self::icon('search', 16) . '<input type="search" id="globalSearchInput" placeholder="Search current page..." oninput="filterCurrentPage(this.value)"><kbd class="search-kbd">/</kbd></div>';
         echo '<div class="top-actions">';
+        echo '<div class="store-switcher hide-sm" title="Switch Store">';
+        echo '<a href="switch-store?to=gana" class="store-switch-pill' . (!isCottonStore() ? ' active' : '') . '">' . self::icon('leaf', 13) . '<span>Ganna</span></a>';
+        echo '<a href="switch-store?to=cotton" class="store-switch-pill' . (isCottonStore() ? ' active' : '') . '">' . self::icon('cotton', 13) . '<span>Cotton</span></a>';
+        echo '</div>';
         echo '<span class="top-meta hide-sm">' . h(date('D, d M Y')) . '</span>';
         if ($phone !== '') {
             echo '<span class="top-meta hide-md">' . h($phone) . '</span>';
@@ -160,8 +159,7 @@ final class Layout
         $mobileNav = [
             ['/', 'Dashboard', 'layout-dashboard'],
             ['/suppliers', 'Farmers', 'users'],
-            ['/purchases', 'Purchase', 'shopping-cart'],
-            ['/customers', 'Customers', 'contact'],
+            ['/gana-purchase', 'Purchase', 'wheat'],
             ['/reports', 'Reports', 'file-text'],
         ];
         echo '</main>';

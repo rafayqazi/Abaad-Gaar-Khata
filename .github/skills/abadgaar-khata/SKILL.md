@@ -87,7 +87,6 @@ Important: route matching is based on `REQUEST_URI` after removing `SCRIPT_NAME`
 | `/flour-inventory`, `/inventory` | `inventory.php` | flour inventory |
 | `/gana-purchase` | `gana.php` | gana purchases |
 | `/gana-sale` | `gana.php` | gana sales |
-| `/gana-inventory` | `gana.php` | gana inventory |
 | `/receivable-payable` | `finance.php` | receivable/payable |
 | `/bank-accounts` | `finance.php` | bank accounts |
 | `/cash-flow` | `finance.php` | cash transactions |
