@@ -646,6 +646,12 @@ function handleGanaRoutes(string $route): bool
         $totKg = array_sum(array_map(fn($r) => (float)($r['total_net_kg'] ?? 0), $list));
         $totAmt = array_sum(array_map(fn($r) => (float)($r['total_amount'] ?? 0), $list));
         $totPaid = array_sum(array_map(fn($r) => (float)($r['paid_amount'] ?? 0), $list));
+        $millEntries = CsvStore::read('gana_mill_entries');
+        $purchaseIds = array_map(fn($r) => (string)$r['id'], $list);
+        $totMillSale = array_sum(array_map(
+            fn($e) => in_array((string)($e['gana_purchase_id'] ?? ''), $purchaseIds, true) ? (float)($e['mill_amount'] ?? 0) : 0.0,
+            $millEntries
+        ));
 
         Layout::start(storeLabel('Gana Special Purchase', 'Cotton Special Purchase'), '/gana-purchase');
         echo Layout::pageHeader(
@@ -661,7 +667,7 @@ function handleGanaRoutes(string $route): bool
         echo '<div class="kpi-grid">';
         echo '<div class="kpi-card"><div><span>Invoices</span><strong>' . count($list) . '</strong></div><div class="kpi-icon">' . Layout::icon('wheat', 20) . '</div></div>';
         echo '<div class="kpi-card"><div><span>Total Quantity</span><strong>' . h(formatMannKg($totKg)) . '</strong></div><div class="kpi-icon">' . Layout::icon('package', 20) . '</div></div>';
-        echo '<div class="kpi-card"><div><span>Supplier Bills</span><strong>' . h(money($totAmt)) . '</strong></div><div class="kpi-icon">' . Layout::icon('dollar-sign', 20) . '</div></div>';
+        echo '<div class="kpi-card"><div><span>Mill Sales / Total Bill</span><strong>' . h(money($totMillSale)) . '</strong><small>Supplier Bills: ' . h(money($totAmt)) . '</small></div><div class="kpi-icon">' . Layout::icon('dollar-sign', 20) . '</div></div>';
         echo '<div class="kpi-card"><div><span>Payments</span><strong>' . h(money($totPaid)) . '</strong></div><div class="kpi-icon gold">' . Layout::icon('wallet', 20) . '</div></div>';
         echo '</div>';
 
@@ -676,7 +682,11 @@ function handleGanaRoutes(string $route): bool
                 $trName = $transporters[$trId]['name'] ?? '';
                 $veh = ($trName !== '' ? $trName . ' — ' : '') . ($vehRow['name'] ?? '—');
                 $soldOut = ($r['status'] ?? '') === 'Sold Out';
-                echo '<tr data-search-item><td><strong>' . h($r['invoice_number']) . '</strong></td><td>' . h($r['purchase_date']) . '</td><td>' . h($veh) . '</td><td>' . h(formatMannKg((float)$r['total_net_kg'])) . '</td><td>' . h(money($r['total_amount'])) . '</td><td>' . h(money($r['paid_amount'])) . '</td><td><span class="badge ' . ($soldOut ? 'gray' : 'green') . '">' . h($r['status'] ?: 'Active') . '</span></td>';
+                $purchaseMillTotal = array_sum(array_map(
+                    fn($e) => (string)($e['gana_purchase_id'] ?? '') === (string)$r['id'] ? (float)($e['mill_amount'] ?? 0) : 0.0,
+                    $millEntries
+                ));
+                echo '<tr data-search-item><td><strong>' . h($r['invoice_number']) . '</strong></td><td>' . h($r['purchase_date']) . '</td><td>' . h($veh) . '</td><td>' . h(formatMannKg((float)$r['total_net_kg'])) . '</td><td>' . h(money($purchaseMillTotal > 0 ? $purchaseMillTotal : $r['total_amount'])) . '</td><td>' . h(money($r['paid_amount'])) . '</td><td><span class="badge ' . ($soldOut ? 'gray' : 'green') . '">' . h($r['status'] ?: 'Active') . '</span></td>';
                 echo '<td>';
                 if (!$soldOut) {
                     $purchaseSupplierRows = array_values(array_filter(

@@ -21,6 +21,8 @@ function handleReportsRoute(string $route): bool
     $purchases = array_values(array_filter(CsvStore::read('purchase_invoices'), fn($r) => inDateRange((string)($r['purchase_date'] ?? ''), $range)));
     $sales = array_values(array_filter(CsvStore::read('sales_invoices'), fn($r) => inDateRange((string)($r['sale_date'] ?? ''), $range)));
     $expenses = array_values(array_filter(CsvStore::read('expenses'), fn($r) => inDateRange((string)($r['date'] ?? ''), $range)));
+    $ganaPurchases = array_values(array_filter(CsvStore::read('gana_purchases'), fn($r) => inDateRange((string)($r['purchase_date'] ?? ''), $range)));
+    $millEntries = array_values(array_filter(CsvStore::read('gana_mill_entries'), fn($r) => inDateRange((string)($r['sale_date'] ?? ''), $range)));
 
     $tabs = [
         'daily' => 'Daily Summary',
@@ -83,11 +85,17 @@ function handleReportsRoute(string $route): bool
         foreach ($purchases as $p) {
             echo '<tr><td>' . h($p['invoice_number']) . '</td><td>' . h($suppliers[(string)$p['supplier_id']]['name'] ?? '—') . '</td><td>' . h($p['purchase_date']) . '</td><td>' . number_format((float)$p['net_kg'], 0) . ' kg</td><td>' . h(money($p['net_payable'])) . '</td><td>' . h(money($p['paid_amount'])) . '</td></tr>';
         }
+        foreach ($ganaPurchases as $p) {
+            echo '<tr><td><strong>' . h($p['invoice_number']) . '</strong></td><td>Gana Suppliers</td><td>' . h($p['purchase_date']) . '</td><td>' . number_format((float)$p['total_net_kg'], 0) . ' kg</td><td>' . h(money($p['total_amount'])) . '</td><td>' . h(money($p['paid_amount'])) . '</td></tr>';
+        }
         echo '</tbody></table></div>';
     } elseif ($tab === 'sales') {
         echo '<div class="table-wrap"><table><thead><tr><th>Invoice</th><th>Customer</th><th>Date</th><th>Quantity KG</th><th>Total</th><th>Paid</th></tr></thead><tbody>';
         foreach ($sales as $s) {
             echo '<tr><td>' . h($s['invoice_number']) . '</td><td>' . h($customers[(string)$s['customer_id']]['name'] ?? '—') . '</td><td>' . h($s['sale_date']) . '</td><td>' . number_format((float)$s['quantity_kg'], 0) . ' kg</td><td>' . h(money($s['net_amount'])) . '</td><td>' . h(money($s['paid_amount'])) . '</td></tr>';
+        }
+        foreach ($millEntries as $entry) {
+            echo '<tr><td><strong>Mill Sale</strong></td><td>Mill</td><td>' . h($entry['sale_date']) . '</td><td>' . number_format((float)$entry['net_kg'], 0) . ' kg</td><td>' . h(money($entry['mill_amount'])) . '</td><td>' . h(money($entry['received_amount'])) . '</td></tr>';
         }
         echo '</tbody></table></div>';
     } elseif ($tab === 'inventory') {

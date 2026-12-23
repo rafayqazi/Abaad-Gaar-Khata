@@ -414,12 +414,16 @@ final class Services
         $ganaPurchases = array_filter(CsvStore::read('gana_purchases'), fn($r) => inDateRange((string)($r['purchase_date'] ?? ''), $range));
         $sales = array_filter(CsvStore::read('sales_invoices'), fn($r) => inDateRange((string)($r['sale_date'] ?? ''), $range));
         $ganaSales = array_filter(CsvStore::read('gana_sales'), fn($r) => inDateRange((string)($r['sale_date'] ?? ''), $range));
+        $millEntries = array_filter(CsvStore::read('gana_mill_entries'), fn($r) => inDateRange((string)($r['sale_date'] ?? ''), $range));
         $expenses = array_filter(CsvStore::read('expenses'), fn($r) => inDateRange((string)($r['date'] ?? ''), $range));
 
         $purchaseTotal = array_sum(array_map(fn($r) => (float)($r['net_payable'] ?? 0), $purchases))
             + array_sum(array_map(fn($r) => (float)($r['total_amount'] ?? 0), $ganaPurchases));
         $salesTotal = array_sum(array_map(fn($r) => (float)($r['net_amount'] ?? 0), $sales))
+            + array_sum(array_map(fn($r) => (float)($r['mill_amount'] ?? 0), $millEntries))
             + array_sum(array_map(fn($r) => (float)($r['total_amount'] ?? 0), $ganaSales));
+        $ganaTransportTotal = array_sum(array_map(fn($r) => (float)($r['transport_rent'] ?? 0), $ganaPurchases));
+        $purchaseTotal += $ganaTransportTotal;
         $expenseTotal = array_sum(array_map(fn($r) => (float)($r['amount'] ?? 0), $expenses));
 
         $inv = self::getInventorySummary('flour');
@@ -444,10 +448,23 @@ final class Services
                 $chartDays[$d]['purchase'] += (float)($p['net_payable'] ?? 0);
             }
         }
+        foreach (CsvStore::read('gana_purchases') as $gp) {
+            $d = substr((string)($gp['purchase_date'] ?? ''), 0, 10);
+            if (isset($chartDays[$d])) {
+                $chartDays[$d]['purchase'] += (float)($gp['total_amount'] ?? 0)
+                    + (float)($gp['transport_rent'] ?? 0);
+            }
+        }
         foreach (CsvStore::read('sales_invoices') as $s) {
             $d = substr((string)($s['sale_date'] ?? ''), 0, 10);
             if (isset($chartDays[$d])) {
                 $chartDays[$d]['sale'] += (float)($s['net_amount'] ?? 0);
+            }
+        }
+        foreach (CsvStore::read('gana_mill_entries') as $entry) {
+            $d = substr((string)($entry['sale_date'] ?? ''), 0, 10);
+            if (isset($chartDays[$d])) {
+                $chartDays[$d]['sale'] += (float)($entry['mill_amount'] ?? 0);
             }
         }
 
