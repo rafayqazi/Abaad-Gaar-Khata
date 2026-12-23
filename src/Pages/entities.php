@@ -363,6 +363,7 @@ function handleEntityRoute(string $route): bool
                 echo '<section class="panel no-print"><h3>Pay Salary</h3><form method="post" class="form-grid-3" style="align-items:end"><input type="hidden" name="csrf" value="' . h(csrfToken()) . '"><input type="hidden" name="action" value="pay_salary"><input type="hidden" name="id" value="' . h($viewId) . '"><label>Pay Salary (Rs.)<input type="number" step="0.01" name="amount" value="' . h($viewRec['salary'] ?? 0) . '" required></label><label>Date<input type="date" name="payment_date" value="' . h(date('Y-m-d')) . '" required></label><button type="submit" class="btn-primary">Pay Salary</button></form></section>';
             }
 
+            echo Layout::printFooter();
             Layout::end();
             return true;
         }

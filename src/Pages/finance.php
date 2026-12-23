@@ -189,6 +189,7 @@ function handleFinanceRoutes(string $route): bool
                 }
                 if (empty($bTx) && empty($bExp)) echo '<tr><td colspan="5" style="text-align:center;color:var(--muted)">No bank transactions recorded yet.</td></tr>';
                 echo '</tbody></table></div></section>';
+                echo Layout::printFooter();
                 Layout::end();
                 return true;
             }

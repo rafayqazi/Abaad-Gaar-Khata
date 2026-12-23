@@ -1,12 +1,225 @@
 <?php
 declare(strict_types=1);
 
+function syncGanaMillEntries(array $purchase, array $supplierRows): void
+{
+    $purchaseId = (string)($purchase['id'] ?? '');
+    $oldEntries = array_values(array_filter(
+        CsvStore::read('gana_mill_entries'),
+        fn($entry) => (string)($entry['gana_purchase_id'] ?? '') === $purchaseId
+    ));
+    $receivedBySupplier = [];
+    foreach ($oldEntries as $entry) {
+        $supplierId = (string)($entry['supplier_id'] ?? '');
+        $receivedBySupplier[$supplierId] = (float)($entry['received_amount'] ?? 0);
+    }
+
+    foreach ($oldEntries as $entry) {
+        $entryId = (string)($entry['id'] ?? '');
+        if ($entryId !== '') {
+            CsvStore::deleteWhere('cash_transactions', fn($row) => ($row['reference_type'] ?? '') === 'gana_mill_entry' && (string)($row['reference_id'] ?? '') === $entryId);
+        }
+    }
+    CsvStore::deleteWhere('gana_mill_entries', fn($entry) => (string)($entry['gana_purchase_id'] ?? '') === $purchaseId);
+
+    $totalNet = (float)($purchase['total_net_kg'] ?? 0);
+    $transportRent = (float)($purchase['transport_rent'] ?? 0);
+    $transportAllocated = 0.0;
+    $transporters = Services::indexBy(CsvStore::read('transporters'));
+    $transporterId = (string)($purchase['transporter_id'] ?? '');
+    $allocatedRows = array_values($supplierRows);
+    foreach ($allocatedRows as $index => $row) {
+        $millRate = (float)($row['mill_rate_per_mann'] ?? 0);
+        $netKg = (float)($row['net_kg'] ?? 0);
+        $supplierRate = (float)($row['rate_per_mann'] ?? 0);
+        $transportShare = $index === array_key_last($allocatedRows)
+            ? round($transportRent - $transportAllocated, 2)
+            : round($totalNet > 0 ? $transportRent * ($netKg / $totalNet) : 0.0, 2);
+        $transportAllocated += $transportShare;
+        if ($millRate <= 0) continue;
+        $purchaseAmount = round(($netKg / KG_PER_MANN) * $supplierRate, 2);
+        $millAmount = round(($netKg / KG_PER_MANN) * $millRate, 2);
+        $supplierId = (string)($row['supplier_id'] ?? '');
+        $received = $receivedBySupplier[$supplierId] ?? 0.0;
+        $entry = CsvStore::insert('gana_mill_entries', [
+            'gana_purchase_id' => $purchaseId,
+            'gana_purchase_supplier_id' => (string)($row['id'] ?? ''),
+            'supplier_id' => $supplierId,
+            'transporter_id' => $transporterId,
+            'vehicle_id' => (string)($row['vehicle_id'] ?? ($purchase['vehicle_id'] ?? '')),
+            'sale_date' => (string)($purchase['purchase_date'] ?? date('Y-m-d')),
+            'gross_kg' => (string)($row['gross_kg'] ?? 0),
+            'katoti_kg' => (string)($row['katoti_kg'] ?? 0),
+            'net_kg' => (string)$netKg,
+            'purchase_rate_per_mann' => (string)$supplierRate,
+            'mill_rate_per_mann' => (string)$millRate,
+            'purchase_amount' => (string)$purchaseAmount,
+            'mill_amount' => (string)$millAmount,
+            'transport_rent_share' => (string)$transportShare,
+            'profit_amount' => (string)round($millAmount - $purchaseAmount - $transportShare, 2),
+            'received_amount' => (string)$received,
+            'status' => $received > 0 ? 'Received' : 'Pending',
+            'notes' => '',
+        ]);
+        if ($received > 0) {
+            CsvStore::insert('cash_transactions', [
+                'date' => (string)($purchase['purchase_date'] ?? date('Y-m-d')),
+                'type' => 'in',
+                'amount' => (string)$received,
+                'account_type' => 'cash',
+                'bank_account_id' => '',
+                'category' => 'Gana Mill Receipt',
+                'party_name' => 'Mill',
+                'reference_type' => 'gana_mill_entry',
+                'reference_id' => (string)$entry['id'],
+                'description' => 'Mill receipt for Gana purchase',
+                'created_by' => currentUser()['name'] ?? 'Admin',
+            ]);
+        }
+    }
+}
+
 function handleGanaRoutes(string $route): bool
 {
+    if ($route === '/gana-sale') {
+        if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+            verifyCsrf();
+            $action = $_POST['action'] ?? 'update_entry';
+            $id = trim((string)($_POST['id'] ?? ''));
+            $entry = CsvStore::find('gana_mill_entries', $id);
+            if (!$entry) {
+                setFlash('Mill entry not found.', 'error');
+                redirect('gana-sale');
+            }
+            if ($action === 'delete') {
+                CsvStore::deleteWhere('cash_transactions', fn($r) => ($r['reference_type'] ?? '') === 'gana_mill_entry' && (string)($r['reference_id'] ?? '') === $id);
+                CsvStore::softDelete('gana_mill_entries', $id, '', currentUser()['name'] ?? 'Admin', 'Deleted mill entry');
+                setFlash('Mill entry moved to Recycle Bin.');
+                redirect('gana-sale');
+            }
+            $millRate = max(0.0, (float)($_POST['mill_rate_per_mann'] ?? 0));
+            $received = max(0.0, (float)($_POST['received_amount'] ?? 0));
+            $netKg = (float)($entry['net_kg'] ?? 0);
+            $purchaseAmount = (float)($entry['purchase_amount'] ?? 0);
+            $transportShare = (float)($entry['transport_rent_share'] ?? 0);
+            $millAmount = round(($netKg / KG_PER_MANN) * $millRate, 2);
+            $profit = round($millAmount - $purchaseAmount - $transportShare, 2);
+            CsvStore::update('gana_mill_entries', $id, [
+                'sale_date' => trim((string)($_POST['sale_date'] ?? ($entry['sale_date'] ?? date('Y-m-d')))),
+                'mill_rate_per_mann' => (string)$millRate,
+                'mill_amount' => (string)$millAmount,
+                'received_amount' => (string)$received,
+                'profit_amount' => (string)$profit,
+                'status' => $received > 0 ? 'Received' : 'Pending',
+                'notes' => trim((string)($_POST['notes'] ?? ($entry['notes'] ?? ''))),
+            ]);
+            CsvStore::deleteWhere('cash_transactions', fn($r) => ($r['reference_type'] ?? '') === 'gana_mill_entry' && (string)($r['reference_id'] ?? '') === $id);
+            if ($received > 0) {
+                CsvStore::insert('cash_transactions', [
+                    'date' => trim((string)($_POST['sale_date'] ?? ($entry['sale_date'] ?? date('Y-m-d')))),
+                    'type' => 'in',
+                    'amount' => (string)$received,
+                    'account_type' => 'cash',
+                    'bank_account_id' => '',
+                    'category' => 'Gana Mill Receipt',
+                    'party_name' => 'Mill',
+                    'reference_type' => 'gana_mill_entry',
+                    'reference_id' => $id,
+                    'description' => 'Mill receipt for Gana purchase',
+                    'created_by' => currentUser()['name'] ?? 'Admin',
+                ]);
+            }
+            setFlash('Mill entry updated.');
+            redirect('gana-sale');
+        }
+
+        $range = periodRange();
+        $entries = array_values(array_filter(CsvStore::read('gana_mill_entries'), fn($r) => inDateRange((string)($r['sale_date'] ?? ''), $range)));
+        $totalKg = array_sum(array_map(fn($r) => (float)($r['net_kg'] ?? 0), $entries));
+        $totalPurchase = array_sum(array_map(fn($r) => (float)($r['purchase_amount'] ?? 0), $entries));
+        $totalMill = array_sum(array_map(fn($r) => (float)($r['mill_amount'] ?? 0), $entries));
+        $totalTransport = array_sum(array_map(fn($r) => (float)($r['transport_rent_share'] ?? 0), $entries));
+        $totalReceived = array_sum(array_map(fn($r) => (float)($r['received_amount'] ?? 0), $entries));
+        $totalProfit = array_sum(array_map(fn($r) => (float)($r['profit_amount'] ?? 0), $entries));
+        $transporters = Services::indexBy(CsvStore::read('transporters'));
+        $vehicles = Services::indexBy(CsvStore::read('vehicles'));
+
+        Layout::start(storeLabel('Gana Mill', 'Cotton Mill'), '/gana-sale');
+        echo Layout::pageHeader(
+            storeLabel('Gana Mill', 'Cotton Mill'),
+            storeLabel('Mill sale entries, receipts and profit', 'Cotton mill sale entries, receipts and profit'),
+            '<button type="button" class="btn-muted no-print" onclick="window.print()">' . Layout::icon('printer', 16) . ' Print / PDF</button>'
+        );
+        echo Layout::periodBar('/gana-sale', $range);
+        echo '<div class="kpi-grid">';
+        echo '<div class="kpi-card"><div><span>Net Weight</span><strong>' . h(formatMannKg($totalKg)) . '</strong></div><div class="kpi-icon">' . Layout::icon('package', 20) . '</div></div>';
+        echo '<div class="kpi-card"><div><span>Mill Sale</span><strong>' . h(money($totalMill)) . '</strong></div><div class="kpi-icon">' . Layout::icon('shopping-bag', 20) . '</div></div>';
+        echo '<div class="kpi-card"><div><span>Received</span><strong>' . h(money($totalReceived)) . '</strong></div><div class="kpi-icon">' . Layout::icon('arrow-down-left', 20) . '</div></div>';
+        echo '<div class="kpi-card"><div><span>Estimated Profit</span><strong>' . h(money($totalProfit)) . '</strong><small>Mill sale - supplier cost - transport</small></div><div class="kpi-icon ' . ($totalProfit < 0 ? 'red' : 'gold') . '">' . Layout::icon('trending-up', 20) . '</div></div>';
+        echo '</div>';
+        if (empty($entries)) {
+            echo '<div class="empty-state">No Mill entries yet. Add Rate/Mann (Mill) while creating a Gana purchase.</div>';
+        } else {
+            echo '<div class="table-wrap"><table><thead><tr><th>Date</th><th>Transporter / Vehicle</th><th>Gross KG</th><th>Katoti</th><th>Net KG</th><th>Purchase Rate</th><th>Mill Rate</th><th>Mill Amount</th><th>Transport</th><th>Profit</th><th>Received</th><th>Action</th></tr></thead><tbody>';
+            foreach (array_reverse($entries) as $entry) {
+                $transporterId = (string)($entry['transporter_id'] ?? '');
+                $vehicleId = (string)($entry['vehicle_id'] ?? '');
+                $transportName = $transporters[$transporterId]['name'] ?? '';
+                $vehicleName = $vehicles[$vehicleId]['name'] ?? '';
+                $json = h(json_encode($entry, JSON_UNESCAPED_UNICODE));
+                echo '<tr><td>' . h($entry['sale_date']) . '</td><td>' . h(trim($transportName . ($vehicleName !== '' ? ' / ' . $vehicleName : ''))) . '</td><td>' . h(number_format((float)$entry['gross_kg'], 2)) . '</td><td>' . h(number_format((float)$entry['katoti_kg'], 2)) . '</td><td>' . h(number_format((float)$entry['net_kg'], 2)) . '</td><td>' . h(money($entry['purchase_rate_per_mann']) . ' /Mann') . '</td><td><strong>' . h(money($entry['mill_rate_per_mann']) . ' /Mann') . '</strong></td><td>' . h(money($entry['mill_amount'])) . '</td><td>' . h(money($entry['transport_rent_share'])) . '</td><td><strong style="color:' . ((float)$entry['profit_amount'] < 0 ? '#b91c1c' : '#166534') . '">' . h(money($entry['profit_amount'])) . '</strong></td><td>' . h(money($entry['received_amount'])) . '</td>';
+                echo '<td><button type="button" class="btn-icon" title="Edit" onclick=\'openMillEntryEdit(' . $json . ')\'>' . Layout::icon('edit', 14) . '</button><form method="post" data-confirm="Move this Mill entry to Recycle Bin?" style="display:inline"><input type="hidden" name="csrf" value="' . h(csrfToken()) . '"><input type="hidden" name="action" value="delete"><input type="hidden" name="id" value="' . h($entry['id']) . '"><button class="btn-icon danger">' . Layout::icon('trash2', 14) . '</button></form></td></tr>';
+            }
+            echo '</tbody></table></div>';
+        }
+        echo '<dialog class="modal" id="millEntryModal"><div class="modal-head"><h2>Edit Mill Entry</h2><button type="button" class="btn-icon" onclick="closeModal(this)">' . Layout::icon('x', 16) . '</button></div>';
+        echo '<form method="post"><input type="hidden" name="csrf" value="' . h(csrfToken()) . '"><input type="hidden" name="action" value="update_entry"><input type="hidden" name="id" id="millEntryId">';
+        echo '<div class="form-grid"><label>Date<input type="date" name="sale_date" id="millEntryDate" required></label><label>Rate/Mann (Mill)<input type="number" step="0.01" name="mill_rate_per_mann" id="millEntryRate" required></label></div>';
+        echo '<label>Received Amount (Rs.)<input type="number" step="0.01" name="received_amount" id="millEntryReceived" value="0"></label>';
+        echo '<label>Notes<input type="text" name="notes" id="millEntryNotes"></label>';
+        echo '<div class="form-actions"><button type="button" class="btn-muted" onclick="closeModal(this)">Cancel</button><button type="submit" class="btn-primary">Save Mill Entry</button></div></form></dialog>';
+        echo '<script>function openMillEntryEdit(entry){document.getElementById("millEntryId").value=entry.id||"";document.getElementById("millEntryDate").value=entry.sale_date||"";document.getElementById("millEntryRate").value=entry.mill_rate_per_mann||"0";document.getElementById("millEntryReceived").value=entry.received_amount||"0";document.getElementById("millEntryNotes").value=entry.notes||"";openModal("millEntryModal");}</script>';
+        echo Layout::printFooter();
+        Layout::end();
+        return true;
+    }
+
     if ($route === '/gana-purchase') {
         if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             verifyCsrf();
             $action = $_POST['action'] ?? 'create';
+            if ($action === 'add_supplier_inline') {
+                header('Content-Type: application/json; charset=utf-8');
+                $name = trim((string)($_POST['name'] ?? ''));
+                if ($name === '') {
+                    http_response_code(422);
+                    echo json_encode(['ok' => false, 'message' => 'Supplier name is required.']);
+                    exit;
+                }
+                foreach (CsvStore::read('suppliers') as $supplier) {
+                    if (strcasecmp(trim((string)($supplier['name'] ?? '')), $name) === 0) {
+                        http_response_code(422);
+                        echo json_encode(['ok' => false, 'message' => 'A supplier with this name already exists.']);
+                        exit;
+                    }
+                }
+                $supplier = CsvStore::insert('suppliers', [
+                    'party_type' => 'supplier',
+                    'name' => $name,
+                    'phone' => trim((string)($_POST['phone'] ?? '')),
+                    'address' => trim((string)($_POST['address'] ?? '')),
+                    'opening_balance' => trim((string)($_POST['opening_balance'] ?? '0')),
+                    'notes' => '',
+                ]);
+                echo json_encode([
+                    'ok' => true,
+                    'supplier' => [
+                        'id' => (string)$supplier['id'],
+                        'name' => $name,
+                    ],
+                ]);
+                exit;
+            }
             if ($action === 'update') {
                 $id = (string)($_POST['id'] ?? '');
                 $rec = CsvStore::find('gana_purchases', $id);
@@ -34,6 +247,7 @@ function handleGanaRoutes(string $route): bool
                 $rowKgs = $_POST['row_kg'] ?? [];
                 $katotis = $_POST['row_katoti'] ?? [];
                 $rates = $_POST['row_rate'] ?? [];
+                $millRates = $_POST['row_mill_rate'] ?? [];
                 $paids = $_POST['row_paid'] ?? [];
 
                 $ganaProducts = array_values(array_filter(CsvStore::read('products'), fn($p) => ($p['category'] ?? '') === 'gana'));
@@ -48,6 +262,7 @@ function handleGanaRoutes(string $route): bool
                     $nkg = max(0.0, $gkg - $kkg);
                     $rate = max(0.0, (float)($rates[$i] ?? 0));
                     $amt = round(($nkg / KG_PER_MANN) * $rate, 2);
+                    $millRate = max(0.0, (float)($millRates[$i] ?? 0));
                     $pd = max(0.0, (float)($paids[$i] ?? 0));
                     $rows[] = [
                         'gana_purchase_id' => $id,
@@ -58,6 +273,7 @@ function handleGanaRoutes(string $route): bool
                         'katoti_kg' => (string)$kkg,
                         'net_kg' => (string)$nkg,
                         'rate_per_mann' => (string)$rate,
+                        'mill_rate_per_mann' => (string)$millRate,
                         'amount' => (string)$amt,
                         'paid_amount' => (string)$pd,
                         'remaining_amount' => (string)max(0.0, $amt - $pd),
@@ -89,6 +305,14 @@ function handleGanaRoutes(string $route): bool
                     }
                     unset($row);
                 }
+                foreach ($rows as $row) {
+                    $payable = (float)$row['amount'];
+                    $paidToSupplier = (float)$row['paid_amount'];
+                    if ($paidToSupplier > $payable + 0.009) {
+                        setFlash('Paid to Suppliers cannot exceed the supplier payable of Rs. ' . number_format($payable, 2) . '.', 'error');
+                        redirect('gana-purchase');
+                    }
+                }
 
                 CsvStore::update('gana_purchases', $id, [
                     'transporter_id' => $transporterId,
@@ -106,9 +330,18 @@ function handleGanaRoutes(string $route): bool
                 ]);
                 CsvStore::deleteWhere('gana_purchase_suppliers', fn($r) => (string)($r['gana_purchase_id'] ?? '') === $id);
                 $supMap = Services::indexBy(CsvStore::read('suppliers'));
+                $savedRows = [];
                 foreach ($rows as $r) {
-                    CsvStore::insert('gana_purchase_suppliers', $r);
+                    $savedRows[] = CsvStore::insert('gana_purchase_suppliers', $r);
                 }
+                syncGanaMillEntries(array_merge($rec, [
+                    'id' => $id,
+                    'purchase_date' => $date,
+                    'total_net_kg' => (string)$totNet,
+                    'transport_rent' => (string)$transportRent,
+                    'vehicle_id' => $vehicleId,
+                    'transporter_id' => $transporterId,
+                ]), $savedRows);
                 CsvStore::deleteWhere('inventory_movements', fn($r) => ($r['reference_type'] ?? '') === 'gana_purchase' && (string)($r['reference_id'] ?? '') === $id);
                 CsvStore::insert('inventory_movements', [
                     'inventory_type' => 'gana',
@@ -139,6 +372,7 @@ function handleGanaRoutes(string $route): bool
                         ]);
                     }
                 }
+                syncGanaMillEntries($gp, $savedRows);
                 if ($transportRentPaid > 0) {
                     $trRec = $transporterId !== '' ? CsvStore::find('transporters', $transporterId) : null;
                     $vehRec = $vehicleId !== '' ? CsvStore::find('vehicles', $vehicleId) : null;
@@ -193,6 +427,11 @@ function handleGanaRoutes(string $route): bool
                     setFlash($blockReason, 'error');
                 } elseif (CsvStore::softDelete('gana_purchases', $id, '', currentUser()['name'] ?? 'Admin', 'Deleted Gana purchase')) {
                     CsvStore::deleteWhere('gana_purchase_suppliers', fn($r) => (string)($r['gana_purchase_id'] ?? '') === $id);
+                    $millEntries = array_values(array_filter(CsvStore::read('gana_mill_entries'), fn($r) => (string)($r['gana_purchase_id'] ?? '') === $id));
+                    foreach ($millEntries as $millEntry) {
+                        CsvStore::deleteWhere('cash_transactions', fn($r) => ($r['reference_type'] ?? '') === 'gana_mill_entry' && (string)($r['reference_id'] ?? '') === (string)$millEntry['id']);
+                    }
+                    CsvStore::deleteWhere('gana_mill_entries', fn($r) => (string)($r['gana_purchase_id'] ?? '') === $id);
                     CsvStore::deleteWhere('inventory_movements', fn($r) => ($r['reference_type'] ?? '') === 'gana_purchase' && (string)($r['reference_id'] ?? '') === $id);
                     CsvStore::deleteWhere('cash_transactions', fn($r) => ($r['reference_type'] ?? '') === 'gana_purchase' && (string)($r['reference_id'] ?? '') === $id);
                     CsvStore::deleteWhere('payments', fn($r) => ($r['reference_type'] ?? '') === 'gana_purchase' && (string)($r['reference_id'] ?? '') === $id);
@@ -216,6 +455,7 @@ function handleGanaRoutes(string $route): bool
             $rowKgs = $_POST['row_kg'] ?? [];
             $katotis = $_POST['row_katoti'] ?? [];
             $rates = $_POST['row_rate'] ?? [];
+            $millRates = $_POST['row_mill_rate'] ?? [];
             $paids = $_POST['row_paid'] ?? [];
 
             $ganaProducts = array_values(array_filter(CsvStore::read('products'), fn($p) => ($p['category'] ?? '') === 'gana'));
@@ -236,6 +476,7 @@ function handleGanaRoutes(string $route): bool
                 $nkg = max(0.0, $gkg - $kkg);
                 $rate = max(0.0, (float)($rates[$i] ?? 0));
                 $amt = round(($nkg / KG_PER_MANN) * $rate, 2);
+                $millRate = max(0.0, (float)($millRates[$i] ?? 0));
                 $pd = max(0.0, (float)($paids[$i] ?? 0));
                 $rows[] = [
                     'supplier_id' => $sid,
@@ -245,6 +486,7 @@ function handleGanaRoutes(string $route): bool
                     'katoti_kg' => (string)$kkg,
                     'net_kg' => (string)$nkg,
                     'rate_per_mann' => (string)$rate,
+                    'mill_rate_per_mann' => (string)$millRate,
                     'amount' => (string)$amt,
                     'paid_amount' => (string)$pd,
                     'remaining_amount' => (string)max(0.0, $amt - $pd),
@@ -277,6 +519,14 @@ function handleGanaRoutes(string $route): bool
                 }
                 unset($row);
             }
+            foreach ($rows as $row) {
+                $payable = (float)$row['amount'];
+                $paidToSupplier = (float)$row['paid_amount'];
+                if ($paidToSupplier > $payable + 0.009) {
+                    setFlash('Paid to Suppliers cannot exceed the supplier payable of Rs. ' . number_format($payable, 2) . '.', 'error');
+                    redirect('gana-purchase');
+                }
+            }
 
             $existing = CsvStore::read('gana_purchases');
             $invNum = 'GAN-PUR-' . str_pad((string)CsvStore::nextId($existing), 6, '0', STR_PAD_LEFT);
@@ -298,9 +548,10 @@ function handleGanaRoutes(string $route): bool
             ]);
 
             $supMap = Services::indexBy(CsvStore::read('suppliers'));
+            $savedRows = [];
             foreach ($rows as $r) {
                 $r['gana_purchase_id'] = $gp['id'];
-                CsvStore::insert('gana_purchase_suppliers', $r);
+                $savedRows[] = CsvStore::insert('gana_purchase_suppliers', $r);
                 if ((float)$r['paid_amount'] > 0) {
                     CsvStore::insert('cash_transactions', [
                         'date' => $date,
@@ -412,7 +663,7 @@ function handleGanaRoutes(string $route): bool
         if (empty($list)) {
             echo '<div class="empty-state">No Gana purchases recorded yet.</div>';
         } else {
-            echo '<div class="table-wrap"><table><thead><tr><th>Invoice</th><th>Date</th><th>Vehicle</th><th>Net Quantity</th><th>Total Bill</th><th>Paid</th><th>Status</th><th>Action</th></tr></thead><tbody>';
+            echo '<div class="table-wrap"><table><thead><tr><th>Invoice</th><th>Date</th><th>Vehicle</th><th>Net Quantity</th><th>Total Bill</th><th>Paid to Suppliers</th><th>Status</th><th>Action</th></tr></thead><tbody>';
             foreach (array_reverse($list) as $r) {
                 $vehRow = $vehicles[(string)($r['vehicle_id'] ?? '')] ?? null;
                 $trId = (string)($r['transporter_id'] ?? ($vehRow['transporter_id'] ?? ''));
@@ -449,7 +700,7 @@ function handleGanaRoutes(string $route): bool
         echo '</select></label><label>Vehicle<select name="vehicle_id" id="gpCreateVehicle"><option value="">Select Vehicle</option>';
         foreach ($vehicles as $v) echo '<option value="' . h($v['id']) . '" data-transporter="' . h($v['transporter_id'] ?? '') . '">' . h($v['name']) . ($v['registration_number'] ? ' (' . h($v['registration_number']) . ')' : '') . '</option>';
         echo '</select></label></div><div class="form-grid"><label>Transport Rent (Per Mann)<input type="number" step="0.01" name="transport_rent_per_mann" id="ganaCreateTransport" value="0" oninput="updateGanaSummaries(\'ganaSupRows\')"></label><label>Transport Rent Paid (Rs.)<input type="number" step="0.01" name="transport_rent_paid" id="ganaCreateTransportPaid" value="0" oninput="updateGanaSummaries(\'ganaSupRows\')"></label></div>';
-        echo '<div style="display:flex;justify-content:space-between;align-items:center"><strong>Supplier Rows</strong><button type="button" class="btn-muted" onclick="addGanaSupRow()">+ Add Supplier</button></div>';
+        echo '<div style="display:flex;justify-content:space-between;align-items:center"><strong>Supplier Rows</strong><div style="display:flex;gap:8px"><button type="button" class="btn-muted" onclick="openQuickSupplierModal(\'ganaSupRows\')">+ New Supplier</button><button type="button" class="btn-muted" onclick="addGanaSupRow()">+ Add Row</button></div></div>';
         echo '<div id="ganaSupRows" style="display:grid;gap:8px"></div>';
         echo '<div id="ganaCreateGrandSummary" style="background:#F8FAFC;border:1px solid var(--border);border-radius:10px;padding:10px;font-size:12.5px"></div>';
         echo '<label>Notes<input type="text" name="notes"></label>';
@@ -461,22 +712,70 @@ function handleGanaRoutes(string $route): bool
         echo '</select></label><label>Vehicle<select name="vehicle_id" id="gpe_vehicle_id"><option value="">Select Vehicle</option>';
         foreach ($vehicles as $v) echo '<option value="' . h($v['id']) . '" data-transporter="' . h($v['transporter_id'] ?? '') . '">' . h($v['name']) . ($v['registration_number'] ? ' (' . h($v['registration_number']) . ')' : '') . '</option>';
         echo '</select></label></div><div class="form-grid"><label>Transport Rent (Per Mann)<input type="number" step="0.01" name="transport_rent_per_mann" id="gpe_transport_rent" value="0" oninput="updateGanaSummaries(\'ganaEditSupRows\')"></label><label>Transport Rent Paid (Rs.)<input type="number" step="0.01" name="transport_rent_paid" id="gpe_transport_rent_paid" value="0" oninput="updateGanaSummaries(\'ganaEditSupRows\')"></label></div>';
-        echo '<div style="display:flex;justify-content:space-between;align-items:center"><strong>Supplier Rows</strong><button type="button" class="btn-muted" onclick="addGanaEditSupRow()">+ Add Supplier</button></div>';
+        echo '<div style="display:flex;justify-content:space-between;align-items:center"><strong>Supplier Rows</strong><div style="display:flex;gap:8px"><button type="button" class="btn-muted" onclick="openQuickSupplierModal(\'ganaEditSupRows\')">+ New Supplier</button><button type="button" class="btn-muted" onclick="addGanaEditSupRow()">+ Add Row</button></div></div>';
         echo '<div id="ganaEditSupRows" style="display:grid;gap:8px"></div>';
         echo '<div id="ganaEditGrandSummary" style="background:#F8FAFC;border:1px solid var(--border);border-radius:10px;padding:10px;font-size:12.5px"></div>';
         echo '<label>Notes<input type="text" name="notes" id="gpe_notes"></label>';
         echo '<div class="form-actions"><button type="button" class="btn-muted" onclick="closeModal(this)">Cancel</button><button type="submit" class="btn-primary">Update Gana Purchase</button></div></form></dialog>';
+        echo '<dialog class="modal" id="quickSupplierModal"><div class="modal-head"><h2>Add New Supplier</h2><button type="button" class="btn-icon" onclick="closeModal(this)">' . Layout::icon('x', 16) . '</button></div>';
+        echo '<form method="post" id="quickSupplierForm"><input type="hidden" name="csrf" value="' . h(csrfToken()) . '"><input type="hidden" name="action" value="add_supplier_inline">';
+        echo '<div class="form-grid"><label>Supplier Name<input type="text" name="name" id="quickSupplierName" required></label><label>Phone<input type="text" name="phone"></label></div>';
+        echo '<label>Address<input type="text" name="address"></label>';
+        echo '<label>Opening Balance (Rs.)<input type="number" step="0.01" name="opening_balance" value="0"></label>';
+        echo '<div id="quickSupplierError" style="display:none;color:#b91c1c;font-size:13px"></div>';
+        echo '<div class="form-actions"><button type="button" class="btn-muted" onclick="closeModal(this)">Cancel</button><button type="submit" class="btn-primary">Save &amp; Select Supplier</button></div></form></dialog>';
         echo '<script>
 var ganaSupOpts = ' . json_encode($supOpts) . ';
+var quickSupplierOwner = "";
+function openQuickSupplierModal(ownerId) {
+  quickSupplierOwner = ownerId;
+  document.getElementById("quickSupplierForm").reset();
+  document.querySelector("#quickSupplierForm input[name=csrf]").value = ' . json_encode(csrfToken()) . ';
+  document.getElementById("quickSupplierError").style.display = "none";
+  openModal("quickSupplierModal");
+  setTimeout(function(){ document.getElementById("quickSupplierName").focus(); }, 50);
+}
+document.getElementById("quickSupplierForm").addEventListener("submit", function(e) {
+  e.preventDefault();
+  var form = e.currentTarget;
+  var error = document.getElementById("quickSupplierError");
+  fetch("gana-purchase", {method:"POST", body:new FormData(form), headers:{Accept:"application/json"}})
+    .then(function(r){ return r.json().catch(function(){ return {ok:false,message:"Could not add supplier."}; }).then(function(data){ if(!r.ok) throw data; return data; }); })
+    .then(function(data) {
+      if (!data.ok) throw data;
+      var optionEl = document.createElement("option");
+      optionEl.value = data.supplier.id;
+      optionEl.textContent = data.supplier.name;
+      var option = optionEl.outerHTML;
+      ganaSupOpts += option;
+      var container = document.getElementById(quickSupplierOwner);
+      if (container) {
+        Array.prototype.slice.call(container.querySelectorAll(\'select[name="row_supplier_id[]"]\')).forEach(function(select) {
+          select.insertAdjacentHTML("beforeend", option);
+        });
+        var emptySelect = container.querySelector(\'select[name="row_supplier_id[]"]:not([data-selected-existing])\');
+        if (emptySelect) emptySelect.value = data.supplier.id;
+      }
+      closeModal(document.querySelector("#quickSupplierModal .modal-head button"));
+      showToast("Supplier added and selected.", "success");
+      if (quickSupplierOwner === "ganaSupRows") updateGanaSummaries("ganaSupRows");
+      if (quickSupplierOwner === "ganaEditSupRows") updateGanaSummaries("ganaEditSupRows");
+    })
+    .catch(function(data) {
+      error.textContent = data.message || "Could not add supplier.";
+      error.style.display = "block";
+    });
+});
 function addGanaSupRow() {
   var d = document.createElement("div");
-  d.style.cssText = "display:grid;grid-template-columns:1.6fr 0.8fr 0.8fr 0.8fr 1fr 1fr auto;gap:8px;align-items:end;background:var(--muted-surface);padding:8px;border-radius:10px";
+  d.style.cssText = "display:grid;grid-template-columns:1.6fr 0.8fr 0.8fr 0.8fr 1fr 1fr 1fr auto;gap:8px;align-items:end;background:var(--muted-surface);padding:8px;border-radius:10px";
   d.innerHTML = `<label>Supplier<select name="row_supplier_id[]">` + ganaSupOpts + `</select></label>` +
     `<label>Mann<input type="number" step="0.01" name="row_mann[]" value="0" oninput=\'syncGanaMann(this);updateGanaSummaries("ganaSupRows")\'></label>` +
     `<label>KG<input type="number" step="0.01" name="row_kg[]" value="0" oninput=\'syncGanaKg(this);updateGanaSummaries("ganaSupRows")\'></label>` +
     `<label>Katoti(kg)<input type="number" step="0.01" name="row_katoti[]" value="0" oninput=\'updateGanaSummaries("ganaSupRows")\'></label>` +
     `<label>Rate/Mann<input type="number" step="0.01" name="row_rate[]" value="0" oninput=\'updateGanaSummaries("ganaSupRows")\'></label>` +
-    `<label>Paid<input type="number" step="0.01" name="row_paid[]" value="0" oninput=\'updateGanaSummaries("ganaSupRows")\'></label>` +
+    `<label>Rate/Mann (Mill)<input type="number" step="0.01" name="row_mill_rate[]" value="0" oninput=\'updateGanaSummaries("ganaSupRows")\'></label>` +
+    `<label>Paid to Suppliers<input type="number" step="0.01" min="0" name="row_paid[]" value="0" oninput=\'updateGanaSummaries("ganaSupRows")\'></label>` +
     `<button type="button" class="btn-icon danger" onclick=\'this.parentElement.remove();updateGanaSummaries("ganaSupRows")\'>×</button>` +
     `<div class="gana-row-summary" style="grid-column:1/-1;color:var(--muted);font-size:12px"></div>`;
   document.getElementById("ganaSupRows").appendChild(d);
@@ -511,45 +810,61 @@ function updateGanaSummaries(containerId) {
   });
   var transport = (totalNet / 40) * rentPerMann;
 
-  var totalBill = 0, totalPayable = 0, totalPaid = 0;
+  var totalBill = 0, totalPayable = 0, totalPaid = 0, totalMillSale = 0, totalEstimatedProfit = 0;
   rows.forEach(function(row) {
     var kgEl = row.querySelector("[name=\"row_kg[]\"]");
     var katotiEl = row.querySelector("[name=\"row_katoti[]\"]");
     var rateEl = row.querySelector("[name=\"row_rate[]\"]");
+    var millRateEl = row.querySelector("[name=\"row_mill_rate[]\"]");
     var paidEl = row.querySelector("[name=\"row_paid[]\"]");
     var gross = parseFloat(kgEl ? kgEl.value : 0) || 0;
     var katoti = parseFloat(katotiEl ? katotiEl.value : 0) || 0;
     var rate = parseFloat(rateEl ? rateEl.value : 0) || 0;
+    var millRate = parseFloat(millRateEl ? millRateEl.value : 0) || 0;
     var paid = parseFloat(paidEl ? paidEl.value : 0) || 0;
     var net = Math.max(0, gross - katoti);
     var bill = net / 40 * rate;
     var rentShare = (net / 40) * rentPerMann;
     var payable = Math.max(0, bill - rentShare);
     var balance = Math.max(0, payable - paid);
+    if (paidEl) {
+      paidEl.max = payable.toFixed(2);
+      if (paid > payable) {
+        paidEl.setCustomValidity("Paid to Suppliers cannot exceed Rs. " + payable.toLocaleString(undefined,{maximumFractionDigits:2}));
+      } else {
+        paidEl.setCustomValidity("");
+      }
+    }
+    var millSale = net / 40 * millRate;
+    var estimatedProfit = millSale - bill - rentShare;
     totalBill += bill;
     totalPayable += payable;
     totalPaid += paid;
+    totalMillSale += millSale;
+    totalEstimatedProfit += estimatedProfit;
     var summary = row.querySelector(".gana-row-summary");
     if (summary) {
-      summary.innerHTML = "Gross: " + gross.toFixed(2) + " KG &nbsp; | &nbsp; Katoti: " + katoti.toFixed(2) + " KG &nbsp; | &nbsp; Net: " + net.toFixed(2) + " KG &nbsp; | &nbsp; Bill: Rs. " + bill.toLocaleString(undefined,{maximumFractionDigits:2}) + " &nbsp; | &nbsp; Transport: Rs. " + rentShare.toLocaleString(undefined,{maximumFractionDigits:2}) + " &nbsp; | &nbsp; <strong>Payable: Rs. " + payable.toLocaleString(undefined,{maximumFractionDigits:2}) + "</strong> &nbsp; | &nbsp; Balance: Rs. " + balance.toLocaleString(undefined,{maximumFractionDigits:2});
+      var paidWarning = paid > payable ? " &nbsp; | &nbsp; <strong style=\"color:#b91c1c\">Warning: Paid to Suppliers exceeds payable by Rs. " + (paid - payable).toLocaleString(undefined,{maximumFractionDigits:2}) + "</strong>" : "";
+      summary.innerHTML = "Gross: " + gross.toFixed(2) + " KG &nbsp; | &nbsp; Katoti: " + katoti.toFixed(2) + " KG &nbsp; | &nbsp; Net: " + net.toFixed(2) + " KG &nbsp; | &nbsp; Bill: Rs. " + bill.toLocaleString(undefined,{maximumFractionDigits:2}) + " &nbsp; | &nbsp; Mill: Rs. " + millSale.toLocaleString(undefined,{maximumFractionDigits:2}) + " &nbsp; | &nbsp; Transport: Rs. " + rentShare.toLocaleString(undefined,{maximumFractionDigits:2}) + " &nbsp; | &nbsp; <strong>Payable: Rs. " + payable.toLocaleString(undefined,{maximumFractionDigits:2}) + "</strong> &nbsp; | &nbsp; Profit: Rs. " + estimatedProfit.toLocaleString(undefined,{maximumFractionDigits:2}) + " &nbsp; | &nbsp; Balance: Rs. " + balance.toLocaleString(undefined,{maximumFractionDigits:2}) + paidWarning;
     }
   });
   var grand = document.getElementById(isEdit ? "ganaEditGrandSummary" : "ganaCreateGrandSummary");
   if (grand) {
     var transportBal = Math.max(0, transport - transportPaid);
-    grand.innerHTML = "<strong>Overall Net: " + totalNet.toFixed(2) + " KG (" + (totalNet/40).toFixed(2) + " Mann)</strong> &nbsp; | &nbsp; Supplier Bills: Rs. " + totalBill.toLocaleString(undefined,{maximumFractionDigits:2}) + " &nbsp; | &nbsp; Transport Rent: Rs. " + transport.toLocaleString(undefined,{maximumFractionDigits:2}) + " (Paid: Rs. " + transportPaid.toLocaleString(undefined,{maximumFractionDigits:2}) + ", Bal: Rs. " + transportBal.toLocaleString(undefined,{maximumFractionDigits:2}) + ") &nbsp; | &nbsp; <strong>Total Payable: Rs. " + totalPayable.toLocaleString(undefined,{maximumFractionDigits:2}) + "</strong> &nbsp; | &nbsp; Paid: Rs. " + totalPaid.toLocaleString(undefined,{maximumFractionDigits:2}) + " &nbsp; | &nbsp; Balance: Rs. " + Math.max(0,totalPayable-totalPaid).toLocaleString(undefined,{maximumFractionDigits:2});
+    grand.innerHTML = "<strong>Overall Net: " + totalNet.toFixed(2) + " KG (" + (totalNet/40).toFixed(2) + " Mann)</strong> &nbsp; | &nbsp; Supplier Bills: Rs. " + totalBill.toLocaleString(undefined,{maximumFractionDigits:2}) + " &nbsp; | &nbsp; Mill Sale: Rs. " + totalMillSale.toLocaleString(undefined,{maximumFractionDigits:2}) + " &nbsp; | &nbsp; Transport Rent: Rs. " + transport.toLocaleString(undefined,{maximumFractionDigits:2}) + " (Paid: Rs. " + transportPaid.toLocaleString(undefined,{maximumFractionDigits:2}) + ", Bal: Rs. " + transportBal.toLocaleString(undefined,{maximumFractionDigits:2}) + ") &nbsp; | &nbsp; <strong>Estimated Profit: Rs. " + totalEstimatedProfit.toLocaleString(undefined,{maximumFractionDigits:2}) + "</strong> &nbsp; | &nbsp; <strong>Total Payable: Rs. " + totalPayable.toLocaleString(undefined,{maximumFractionDigits:2}) + "</strong> &nbsp; | &nbsp; Paid: Rs. " + totalPaid.toLocaleString(undefined,{maximumFractionDigits:2}) + " &nbsp; | &nbsp; Balance: Rs. " + Math.max(0,totalPayable-totalPaid).toLocaleString(undefined,{maximumFractionDigits:2});
   }
 }
 function addGanaEditSupRow(data) {
   data = data || {};
   var d = document.createElement("div");
-  d.style.cssText = "display:grid;grid-template-columns:1.6fr 0.8fr 0.8fr 0.8fr 1fr 1fr auto;gap:8px;align-items:end;background:var(--muted-surface);padding:8px;border-radius:10px";
+  d.style.cssText = "display:grid;grid-template-columns:1.6fr 0.8fr 0.8fr 0.8fr 1fr 1fr 1fr auto;gap:8px;align-items:end;background:var(--muted-surface);padding:8px;border-radius:10px";
   d.innerHTML = `<label>Supplier<select name="row_supplier_id[]">` + ganaSupOpts + `</select></label>` +
     `<label>Mann<input type="number" step="0.01" name="row_mann[]" value="0" oninput=\'syncGanaEditMann(this);updateGanaSummaries("ganaEditSupRows")\'></label>` +
     `<label>KG<input type="number" step="0.01" name="row_kg[]" value="0" oninput=\'syncGanaEditKg(this);updateGanaSummaries("ganaEditSupRows")\'></label>` +
     `<label>Katoti(kg)<input type="number" step="0.01" name="row_katoti[]" value="0" oninput=\'updateGanaSummaries("ganaEditSupRows")\'></label>` +
     `<label>Rate/Mann<input type="number" step="0.01" name="row_rate[]" value="0" oninput=\'updateGanaSummaries("ganaEditSupRows")\'></label>` +
-    `<label>Paid<input type="number" step="0.01" name="row_paid[]" value="0" oninput=\'updateGanaSummaries("ganaEditSupRows")\'></label>` +
+    `<label>Rate/Mann (Mill)<input type="number" step="0.01" name="row_mill_rate[]" value="0" oninput=\'updateGanaSummaries("ganaEditSupRows")\'></label>` +
+    `<label>Paid to Suppliers<input type="number" step="0.01" min="0" name="row_paid[]" value="0" oninput=\'updateGanaSummaries("ganaEditSupRows")\'></label>` +
     `<button type="button" class="btn-icon danger" onclick=\'this.parentElement.remove();updateGanaSummaries("ganaEditSupRows")\'>×</button>` +
     `<div class="gana-row-summary" style="grid-column:1/-1;color:var(--muted);font-size:12px"></div>`;
   document.getElementById("ganaEditSupRows").appendChild(d);
@@ -558,6 +873,7 @@ function addGanaEditSupRow(data) {
   d.querySelector(\'input[name="row_mann[]"]\').value = +((parseFloat(d.querySelector(\'input[name="row_kg[]"]\').value) || 0) / 40).toFixed(2);
   d.querySelector(\'input[name="row_katoti[]"]\').value = data.katoti_kg || "0";
   d.querySelector(\'input[name="row_rate[]"]\').value = data.rate_per_mann || "0";
+  d.querySelector(\'input[name="row_mill_rate[]"]\').value = data.mill_rate_per_mann || "0";
   d.querySelector(\'input[name="row_paid[]"]\').value = data.paid_amount || "0";
   updateGanaSummaries("ganaEditSupRows");
 }

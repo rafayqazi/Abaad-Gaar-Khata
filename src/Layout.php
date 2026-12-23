@@ -56,6 +56,7 @@ final class Layout
             ],
             'Procurement & Sales' => [
                 ['/gana-purchase', storeLabel('Gana Purchase', 'Cotton Purchase'), storeLabel('wheat', 'cotton')],
+                ['/gana-sale', storeLabel('Gana Mill', 'Cotton Mill'), 'shopping-bag'],
             ],
             'Master Records' => [
                 ['/farmers', 'Farmers', 'users'],
@@ -153,6 +154,15 @@ final class Layout
         }
     }
 
+    public static function printFooter(): string
+    {
+        return '<footer class="print-footer">'
+            . '<div class="print-footer-line"></div>'
+            . '<div><strong>Developed by Abdul Rafay Qazi</strong></div>'
+            . '<div>WP: 03710273699 &nbsp;|&nbsp; 03000358189</div>'
+            . '</footer>';
+    }
+
     public static function end(): void
     {
         $route = currentRoute();
@@ -160,6 +170,7 @@ final class Layout
             ['/', 'Dashboard', 'layout-dashboard'],
             ['/suppliers', 'Farmers', 'users'],
             ['/gana-purchase', 'Purchase', 'wheat'],
+            ['/gana-sale', storeLabel('Mill', 'Mill'), 'shopping-bag'],
             ['/reports', 'Reports', 'file-text'],
         ];
         echo '</main>';

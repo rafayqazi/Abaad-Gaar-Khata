@@ -15,6 +15,7 @@ function handleDashboardRoute(): void
     echo '<div class="dash-sec-body"><div class="quick-grid">';
     $quicks = [
         ['New Purchase', 'gana-purchase', 'shopping-cart'],
+        [storeLabel('Gana Mill', 'Cotton Mill'), 'gana-sale', 'shopping-bag'],
         ['Add Supplier', 'suppliers', 'users'],
     ];
     foreach ($quicks as [$label, $href, $icon]) {

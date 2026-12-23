@@ -125,6 +125,7 @@ function handleReportsRoute(string $route): bool
     }
 
     echo '</section>';
+    echo Layout::printFooter();
     Layout::end();
     return true;
 }
