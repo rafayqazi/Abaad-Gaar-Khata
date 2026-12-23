@@ -63,7 +63,6 @@ if (!function_exists('handleAuthRoutes')) {
 $pageFiles = [
     'dashboard.php',
     'entities.php',
-    'purchases.php',
     'inventory.php',
     'gana.php',
     'finance.php',
@@ -105,7 +104,6 @@ if ($route === '/') {
 
 $handlers = [
     'handleEntityRoute',
-    'handlePurchasesRoute',
     'handleInventoryRoute',
     'handleGanaRoutes',
     'handleFinanceRoutes',

@@ -9,7 +9,7 @@ function handleFinanceRoutes(string $route): bool
     if ($route === '/receivable-payable') {
         if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             verifyCsrf();
-            $partyType = in_array($_POST['party_type'] ?? '', ['supplier', 'vehicle'], true) ? $_POST['party_type'] : 'customer';
+            $partyType = in_array($_POST['party_type'] ?? '', ['supplier', 'vehicle', 'transporter'], true) ? $_POST['party_type'] : 'customer';
             $partyId = trim((string)($_POST['party_id'] ?? ''));
             $amount = max(0.0, (float)($_POST['amount'] ?? 0));
             $date = trim((string)($_POST['payment_date'] ?? date('Y-m-d')));
@@ -28,7 +28,7 @@ function handleFinanceRoutes(string $route): bool
                     'bank_account_id' => '',
                     'note' => $note,
                 ]);
-                $partyTable = $partyType === 'customer' ? 'customers' : ($partyType === 'vehicle' ? 'vehicles' : 'suppliers');
+                $partyTable = $partyType === 'customer' ? 'customers' : ($partyType === 'transporter' ? 'transporters' : ($partyType === 'vehicle' ? 'vehicles' : 'suppliers'));
                 $party = CsvStore::find($partyTable, $partyId);
                 CsvStore::insert('cash_transactions', [
                     'date' => $date,
@@ -36,7 +36,7 @@ function handleFinanceRoutes(string $route): bool
                     'amount' => (string)$amount,
                     'account_type' => 'cash',
                     'bank_account_id' => '',
-                    'category' => $partyType === 'customer' ? 'Customer Receipt' : ($partyType === 'vehicle' ? 'Vehicle Payment' : 'Supplier Payment'),
+                    'category' => $partyType === 'customer' ? 'Customer Receipt' : (($partyType === 'transporter' || $partyType === 'vehicle') ? 'Transporter Payment' : 'Supplier Payment'),
                     'party_name' => $party['name'] ?? '',
                     'reference_type' => 'settlement',
                     'reference_id' => $partyId,
@@ -51,7 +51,7 @@ function handleFinanceRoutes(string $route): bool
         $range = periodRange();
         $custStats = Services::getAllCustomerStats();
         $supStats = Services::getAllSupplierStats();
-        $vehStats = Services::getAllVehicleStats();
+        $vehStats = Services::getAllTransporterStats();
         $receivables = array_filter($custStats, fn($s) => abs((float)$s['balance']) > 0.01);
         $payables = array_filter($supStats, fn($s) => abs((float)$s['balance']) > 0.01);
         $vehPayables = array_filter($vehStats, fn($v) => abs((float)$v['balance']) > 0.01);
@@ -96,14 +96,14 @@ function handleFinanceRoutes(string $route): bool
         }
         echo '</section></div>';
 
-        echo '<section class="panel"><h3>Vehicle / Transport Payables</h3>';
+        echo '<section class="panel"><h3>Transporter / Transport Payables</h3>';
         if (empty($vehPayables)) {
-            echo '<div class="empty-state">No outstanding vehicle transport balances.</div>';
+            echo '<div class="empty-state">No outstanding transporter balances.</div>';
         } else {
-            echo '<div class="table-wrap"><table><thead><tr><th>Vehicle</th><th>Trips</th><th>Rent Earned</th><th>Paid</th><th>Balance</th><th>Action</th></tr></thead><tbody>';
+            echo '<div class="table-wrap"><table><thead><tr><th>Transporter</th><th>Vehicles / Trips</th><th>Rent Earned</th><th>Paid</th><th>Balance</th><th>Action</th></tr></thead><tbody>';
             foreach ($vehPayables as $id => $v) {
-                echo '<tr><td><strong>' . h($v['vehicle']['name']) . '</strong></td><td>' . $v['trips'] . '</td><td>' . h(money($v['rent_total'])) . '</td><td>' . h(money($v['paid_total'])) . '</td><td><strong>' . h(money($v['balance'])) . '</strong></td>';
-                echo '<td><button type="button" class="btn-muted" onclick="openSettle(\'vehicle\',\'' . h($id) . '\',\'' . h($v['vehicle']['name']) . '\')">Pay</button></td></tr>';
+                echo '<tr><td><strong>' . h($v['transporter']['name']) . '</strong></td><td>' . $v['vehicle_count'] . ' / ' . $v['trips'] . '</td><td>' . h(money($v['rent_total'])) . '</td><td>' . h(money($v['paid_total'])) . '</td><td><strong>' . h(money($v['balance'])) . '</strong></td>';
+                echo '<td><button type="button" class="btn-muted" onclick="openSettle(\'transporter\',\'' . h($id) . '\',\'' . h($v['transporter']['name']) . '\')">Pay</button></td></tr>';
             }
             echo '</tbody></table></div>';
         }
@@ -125,7 +125,13 @@ function handleFinanceRoutes(string $route): bool
             verifyCsrf();
             $action = $_POST['action'] ?? 'create';
             if ($action === 'delete') {
-                CsvStore::softDelete('bank_accounts', (string)($_POST['id'] ?? ''), '', currentUser()['name'] ?? 'Admin', 'Deleted bank account');
+                $id = (string)($_POST['id'] ?? '');
+                $blockReason = Services::canDelete('bank_accounts', $id);
+                if ($blockReason !== null) {
+                    setFlash($blockReason, 'error');
+                    redirect('bank-accounts');
+                }
+                CsvStore::softDelete('bank_accounts', $id, '', currentUser()['name'] ?? 'Admin', 'Deleted bank account');
                 setFlash('Bank account moved to Recycle Bin.');
             } elseif ($action === 'update') {
                 CsvStore::update('bank_accounts', (string)($_POST['id'] ?? ''), [
@@ -214,11 +220,11 @@ function handleFinanceRoutes(string $route): bool
 
         echo '<dialog class="modal" id="bankModal"><div class="modal-head"><h2 id="bankModalTitle">Add Bank Account</h2><button type="button" class="btn-icon" onclick="closeModal(this)">' . Layout::icon('x', 16) . '</button></div>';
         echo '<form method="post" id="bankForm"><input type="hidden" name="csrf" value="' . h(csrfToken()) . '"><input type="hidden" name="action" id="bankAction" value="create"><input type="hidden" name="id" id="bankId" value="">';
-        echo '<div class="form-grid"><label>Bank Name<input type="text" name="name" id="bk_name" required></label><label>Account Title<input type="text" name="account_title" id="bk_account_title" required></label><label>Account Number<input type="text" name="account_number" id="bk_account_number"></label><label>Opening Balance<input type="number" step="0.01" name="opening_balance" id="bk_opening_balance" value="0"></label><label>Card Color<input type="color" name="color" id="bk_color" value="#0A4D2E"></label></div>';
+        echo '<div class="form-grid"><label>Bank Name<input type="text" name="name" id="bk_name" required></label><label>Account Title<input type="text" name="account_title" id="bk_account_title" required></label><label>Account Number<input type="text" name="account_number" id="bk_account_number"></label><label>Opening Balance<input type="number" step="0.01" name="opening_balance" id="bk_opening_balance" value="0"></label></div>';
         echo '<div class="form-actions"><button type="button" class="btn-muted" onclick="closeModal(this)">Cancel</button><button type="submit" class="btn-primary">Save Bank</button></div></form></dialog>';
         echo '<script>
 function openBankCreate(){document.getElementById("bankModalTitle").textContent="Add Bank Account";document.getElementById("bankAction").value="create";document.getElementById("bankId").value="";document.getElementById("bankForm").reset();openModal("bankModal");}
-function openBankEdit(r){document.getElementById("bankModalTitle").textContent="Edit Bank Account";document.getElementById("bankAction").value="update";document.getElementById("bankId").value=r.id||"";["name","account_title","account_number","opening_balance","color"].forEach(function(k){var el=document.getElementById("bk_"+k);if(el)el.value=r[k]||"";});openModal("bankModal");}
+function openBankEdit(r){document.getElementById("bankModalTitle").textContent="Edit Bank Account";document.getElementById("bankAction").value="update";document.getElementById("bankId").value=r.id||"";["name","account_title","account_number","opening_balance"].forEach(function(k){var el=document.getElementById("bk_"+k);if(el)el.value=r[k]||"";});openModal("bankModal");}
 </script>';
         Layout::end();
         return true;

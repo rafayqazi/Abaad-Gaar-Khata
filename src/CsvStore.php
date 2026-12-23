@@ -7,14 +7,15 @@ final class CsvStore
         'users' => ['id', 'email', 'password_hash', 'name', 'role', 'status', 'created_at', 'updated_at'],
         'suppliers' => ['id', 'party_type', 'name', 'phone', 'address', 'opening_balance', 'notes', 'active', 'created_at', 'updated_at'],
         'customers' => ['id', 'name', 'phone', 'address', 'opening_balance', 'notes', 'active', 'created_at', 'updated_at'],
-        'vehicles' => ['id', 'name', 'registration_number', 'description', 'color', 'active', 'created_at', 'updated_at'],
+        'transporters' => ['id', 'name', 'phone', 'address', 'notes', 'color', 'active', 'created_at', 'updated_at'],
+        'vehicles' => ['id', 'transporter_id', 'name', 'registration_number', 'description', 'color', 'active', 'created_at', 'updated_at'],
         'employees' => ['id', 'name', 'phone', 'email', 'address', 'designation', 'salary', 'joined_date', 'status', 'notes', 'active', 'created_at', 'updated_at'],
         'products' => ['id', 'name', 'category', 'opening_stock_kg', 'purchase_rate', 'sale_rate', 'active', 'created_at', 'updated_at'],
-        'purchase_invoices' => ['id', 'invoice_number', 'supplier_id', 'vehicle_id', 'purchase_date', 'gross_kg', 'katoti_per_mann', 'katoti_kg', 'net_kg', 'subtotal', 'mazdori', 'computer_kanta', 'transport_rent', 'net_payable', 'paid_amount', 'remaining_amount', 'status', 'notes', 'created_at', 'updated_at'],
+        'purchase_invoices' => ['id', 'invoice_number', 'supplier_id', 'transporter_id', 'vehicle_id', 'purchase_date', 'gross_kg', 'katoti_per_mann', 'katoti_kg', 'net_kg', 'subtotal', 'mazdori', 'computer_kanta', 'transport_rent', 'net_payable', 'paid_amount', 'remaining_amount', 'status', 'notes', 'created_at', 'updated_at'],
         'purchase_items' => ['id', 'purchase_id', 'product_id', 'gross_mann', 'gross_extra_kg', 'gross_kg', 'rate_per_mann', 'line_total', 'created_at'],
         'sales_invoices' => ['id', 'invoice_number', 'customer_id', 'sale_date', 'quantity_kg', 'total_amount', 'discount', 'net_amount', 'paid_amount', 'remaining_amount', 'status', 'notes', 'created_at', 'updated_at'],
         'sale_items' => ['id', 'sale_id', 'product_id', 'mann', 'extra_kg', 'kg', 'rate_per_mann', 'line_total', 'created_at'],
-        'gana_purchases' => ['id', 'invoice_number', 'vehicle_id', 'purchase_date', 'total_gross_kg', 'total_katoti_kg', 'total_net_kg', 'total_amount', 'transport_rent', 'paid_amount', 'status', 'notes', 'created_at', 'updated_at'],
+        'gana_purchases' => ['id', 'invoice_number', 'transporter_id', 'vehicle_id', 'purchase_date', 'total_gross_kg', 'total_katoti_kg', 'total_net_kg', 'total_amount', 'transport_rent_per_mann', 'transport_rent', 'transport_rent_paid', 'paid_amount', 'status', 'notes', 'created_at', 'updated_at'],
         'gana_purchase_suppliers' => ['id', 'gana_purchase_id', 'supplier_id', 'vehicle_id', 'product_id', 'gross_kg', 'katoti_kg', 'net_kg', 'rate_per_mann', 'amount', 'paid_amount', 'remaining_amount', 'status', 'created_at'],
         'gana_sales' => ['id', 'invoice_number', 'gana_purchase_id', 'sale_date', 'total_kg', 'total_amount', 'paid_amount', 'remaining_amount', 'status', 'notes', 'created_at', 'updated_at'],
         'gana_sale_allocations' => ['id', 'gana_sale_id', 'gana_purchase_supplier_id', 'mill_customer_id', 'kg', 'rate_per_mann', 'amount', 'created_at'],
@@ -29,11 +30,25 @@ final class CsvStore
 
     public static function dir(): string
     {
-        return STORAGE_DIR . DIRECTORY_SEPARATOR . 'csv';
+        return STORAGE_DIR . DIRECTORY_SEPARATOR . (isCottonStore() ? 'csv_cotton' : 'csv');
+    }
+
+    public static function sharedDir(): string
+    {
+        $dir = STORAGE_DIR . DIRECTORY_SEPARATOR . 'csv';
+        if (!is_dir($dir)) {
+            if (!@mkdir($dir, 0755, true) && !is_dir($dir)) {
+                throw new RuntimeException('Cannot create shared storage directory: ' . $dir);
+            }
+        }
+        return $dir;
     }
 
     public static function path(string $table): string
     {
+        if ($table === 'users') {
+            return self::sharedDir() . DIRECTORY_SEPARATOR . 'users.csv';
+        }
         return self::dir() . DIRECTORY_SEPARATOR . $table . '.csv';
     }
 
@@ -261,8 +276,9 @@ final class CsvStore
 
     public static function getSettings(): array
     {
+        $isCotton = isCottonStore();
         $defaults = [
-            'company_name' => 'Abadgaar Khata',
+            'company_name' => $isCotton ? 'Abadgaar Khata — Cotton' : 'Abadgaar Khata',
             'phone' => '0311-0000990',
             'currency_symbol' => 'Rs.',
             'address' => 'Bukera Road, Tando Allahyar',
@@ -271,7 +287,7 @@ final class CsvStore
             'waste_percentage' => '2.5',
             'cash_opening_balance' => '0',
             'company_logo' => '',
-            'invoice_header' => 'Abadgaar Khata — Agriculture Trading ERP',
+            'invoice_header' => $isCotton ? 'Abadgaar Khata — Cotton Trading ERP' : 'Abadgaar Khata — Agriculture Trading ERP',
             'invoice_footer' => 'Thank you for your business!',
             'terms_conditions' => 'Goods once sold will be settled as per agreed weight (1 Mann = 40 KG).',
         ];
@@ -316,30 +332,57 @@ final class CsvStore
 
         $products = self::read('products');
         if (empty($products)) {
-            self::insert('products', [
-                'name' => 'Wheat (Gandum)',
-                'category' => 'flour',
-                'opening_stock_kg' => '0',
-                'purchase_rate' => '3200',
-                'sale_rate' => '3400',
-                'active' => '1',
-            ]);
-            self::insert('products', [
-                'name' => 'Fine Flour (Maida)',
-                'category' => 'flour',
-                'opening_stock_kg' => '0',
-                'purchase_rate' => '3800',
-                'sale_rate' => '4100',
-                'active' => '1',
-            ]);
-            self::insert('products', [
-                'name' => 'Gana (Sugarcane)',
-                'category' => 'gana',
-                'opening_stock_kg' => '0',
-                'purchase_rate' => '450',
-                'sale_rate' => '500',
-                'active' => '1',
-            ]);
+            if (isCottonStore()) {
+                self::insert('products', [
+                    'name' => 'Cotton (Phutti)',
+                    'category' => 'gana',
+                    'opening_stock_kg' => '0',
+                    'purchase_rate' => '8500',
+                    'sale_rate' => '9000',
+                    'active' => '1',
+                ]);
+                self::insert('products', [
+                    'name' => 'Lint Cotton (Rui)',
+                    'category' => 'flour',
+                    'opening_stock_kg' => '0',
+                    'purchase_rate' => '18000',
+                    'sale_rate' => '19500',
+                    'active' => '1',
+                ]);
+                self::insert('products', [
+                    'name' => 'Cotton Seed (Banola)',
+                    'category' => 'flour',
+                    'opening_stock_kg' => '0',
+                    'purchase_rate' => '3200',
+                    'sale_rate' => '3500',
+                    'active' => '1',
+                ]);
+            } else {
+                self::insert('products', [
+                    'name' => 'Wheat (Gandum)',
+                    'category' => 'flour',
+                    'opening_stock_kg' => '0',
+                    'purchase_rate' => '3200',
+                    'sale_rate' => '3400',
+                    'active' => '1',
+                ]);
+                self::insert('products', [
+                    'name' => 'Fine Flour (Maida)',
+                    'category' => 'flour',
+                    'opening_stock_kg' => '0',
+                    'purchase_rate' => '3800',
+                    'sale_rate' => '4100',
+                    'active' => '1',
+                ]);
+                self::insert('products', [
+                    'name' => 'Gana (Sugarcane)',
+                    'category' => 'gana',
+                    'opening_stock_kg' => '0',
+                    'purchase_rate' => '450',
+                    'sale_rate' => '500',
+                    'active' => '1',
+                ]);
+            }
         }
     }
 }

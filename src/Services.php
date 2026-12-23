@@ -123,6 +123,114 @@ final class Services
         return $stats;
     }
 
+    public static function migrateLegacyVehicles(): void
+    {
+        $vehicles = CsvStore::read('vehicles');
+        if (empty($vehicles)) {
+            return;
+        }
+        $needsMigration = false;
+        foreach ($vehicles as $v) {
+            if (trim((string)($v['transporter_id'] ?? '')) === '') {
+                $needsMigration = true;
+                break;
+            }
+        }
+        if (!$needsMigration) {
+            return;
+        }
+        $transporters = CsvStore::read('transporters');
+        if (empty($transporters)) {
+            $default = CsvStore::insert('transporters', [
+                'name' => 'General Transporter',
+                'phone' => '',
+                'address' => '',
+                'notes' => 'Auto-created for existing vehicles',
+                'color' => '#059669',
+            ]);
+            $tid = (string)$default['id'];
+        } else {
+            $tid = (string)$transporters[0]['id'];
+        }
+        foreach ($vehicles as &$v) {
+            if (trim((string)($v['transporter_id'] ?? '')) === '') {
+                $v['transporter_id'] = $tid;
+            }
+        }
+        unset($v);
+        CsvStore::write('vehicles', $vehicles);
+    }
+
+    public static function getAllTransporterStats(): array
+    {
+        self::migrateLegacyVehicles();
+        $transporters = CsvStore::read('transporters');
+        $vehicles = CsvStore::read('vehicles');
+        $purchases = CsvStore::read('purchase_invoices');
+        $ganaPurchases = CsvStore::read('gana_purchases');
+        $payments = CsvStore::read('payments');
+
+        $vehToTransporter = [];
+        $transporterVehicles = [];
+        foreach ($vehicles as $v) {
+            $vid = (string)$v['id'];
+            $tid = (string)($v['transporter_id'] ?? '');
+            $vehToTransporter[$vid] = $tid;
+            $transporterVehicles[$tid][] = $v;
+        }
+
+        $stats = [];
+        foreach ($transporters as $t) {
+            $tid = (string)$t['id'];
+            $vList = $transporterVehicles[$tid] ?? [];
+            $vIds = array_map(fn($v) => (string)$v['id'], $vList);
+            $trips = 0;
+            $totalKg = 0.0;
+            $rentTotal = 0.0;
+            $paidTotal = 0.0;
+
+            foreach ($purchases as $p) {
+                $pTid = (string)($p['transporter_id'] ?? '');
+                $pVid = (string)($p['vehicle_id'] ?? '');
+                if ($pTid === $tid || ($pTid === '' && $pVid !== '' && in_array($pVid, $vIds, true))) {
+                    $trips++;
+                    $totalKg += (float)($p['gross_kg'] ?? 0);
+                    $rentTotal += (float)($p['transport_rent'] ?? 0);
+                }
+            }
+            foreach ($ganaPurchases as $gp) {
+                $gpTid = (string)($gp['transporter_id'] ?? '');
+                $gpVid = (string)($gp['vehicle_id'] ?? '');
+                if ($gpTid === $tid || ($gpTid === '' && $gpVid !== '' && in_array($gpVid, $vIds, true))) {
+                    $trips++;
+                    $totalKg += (float)($gp['total_gross_kg'] ?? 0);
+                    $rentTotal += (float)($gp['transport_rent'] ?? 0);
+                }
+            }
+            foreach ($payments as $pay) {
+                $pt = $pay['party_type'] ?? '';
+                $pid = (string)($pay['party_id'] ?? '');
+                if ($pt === 'transporter' && $pid === $tid) {
+                    $paidTotal += (float)($pay['amount'] ?? 0);
+                } elseif ($pt === 'vehicle' && in_array($pid, $vIds, true)) {
+                    $paidTotal += (float)($pay['amount'] ?? 0);
+                }
+            }
+
+            $stats[$tid] = [
+                'transporter' => $t,
+                'vehicles' => $vList,
+                'vehicle_count' => count($vList),
+                'trips' => $trips,
+                'total_kg' => round($totalKg, 2),
+                'rent_total' => round($rentTotal, 2),
+                'paid_total' => round($paidTotal, 2),
+                'balance' => round($rentTotal - $paidTotal, 2),
+            ];
+        }
+        return $stats;
+    }
+
     public static function getAllVehicleStats(): array
     {
         $vehicles = CsvStore::read('vehicles');
@@ -319,10 +427,10 @@ final class Services
 
         $supplierStats = self::getAllSupplierStats();
         $customerStats = self::getAllCustomerStats();
-        $vehicleStats = self::getAllVehicleStats();
+        $transporterStats = self::getAllTransporterStats();
         $receivable = array_sum(array_map(fn($s) => max(0.0, (float)$s['balance']), $customerStats));
         $payable = array_sum(array_map(fn($s) => max(0.0, (float)$s['balance']), $supplierStats))
-            + array_sum(array_map(fn($v) => max(0.0, (float)$v['balance']), $vehicleStats));
+            + array_sum(array_map(fn($t) => max(0.0, (float)$t['balance']), $transporterStats));
 
         // Build last 7 days chart series
         $chartDays = [];
@@ -365,6 +473,11 @@ final class Services
         }
         $date = trim((string)($post['purchase_date'] ?? date('Y-m-d')));
         $vehicleId = trim((string)($post['vehicle_id'] ?? ''));
+        $transporterId = trim((string)($post['transporter_id'] ?? ''));
+        if ($transporterId === '' && $vehicleId !== '') {
+            $vRec = CsvStore::find('vehicles', $vehicleId);
+            $transporterId = (string)($vRec['transporter_id'] ?? '');
+        }
         $katotiPerMann = max(0.0, (float)($post['katoti_per_mann'] ?? 0));
         $mazdori = max(0.0, (float)($post['mazdori'] ?? 0));
         $computerKanta = max(0.0, (float)($post['computer_kanta'] ?? 0));
@@ -429,6 +542,7 @@ final class Services
         $invoice = CsvStore::insert('purchase_invoices', [
             'invoice_number' => $invNum,
             'supplier_id' => $supplierId,
+            'transporter_id' => $transporterId,
             'vehicle_id' => $vehicleId,
             'purchase_date' => $date,
             'gross_kg' => (string)$grossKgTotal,
@@ -600,5 +714,110 @@ final class Services
         }
 
         return $invoice;
+    }
+
+    public static function canDelete(string $table, string $id): ?string
+    {
+        $id = trim($id);
+        if ($id === '') {
+            return 'Invalid record ID.';
+        }
+
+        if ($table === 'transporters') {
+            $ts = self::getAllTransporterStats()[$id] ?? null;
+            if ($ts && abs((float)$ts['balance']) > 0.01) {
+                return 'Cannot delete transporter: remaining balance of ' . money($ts['balance']) . ' exists. Settle balance first.';
+            }
+            return null;
+        }
+
+        if ($table === 'vehicles') {
+            $vs = self::getAllVehicleStats()[$id] ?? null;
+            if ($vs && abs((float)$vs['balance']) > 0.01) {
+                return 'Cannot delete vehicle: remaining transport balance of ' . money($vs['balance']) . ' exists. Settle balance first.';
+            }
+            return null;
+        }
+
+        if ($table === 'suppliers') {
+            $st = self::getAllSupplierStats()[$id] ?? null;
+            if ($st && abs((float)$st['balance']) > 0.01) {
+                return 'Cannot delete party: remaining balance of ' . money($st['balance']) . ' exists. Settle balance first.';
+            }
+            return null;
+        }
+
+        if ($table === 'customers') {
+            $st = self::getAllCustomerStats()[$id] ?? null;
+            if ($st && abs((float)$st['balance']) > 0.01) {
+                return 'Cannot delete customer: remaining balance of ' . money($st['balance']) . ' exists. Settle balance first.';
+            }
+            return null;
+        }
+
+        if ($table === 'employees') {
+            return null;
+        }
+
+        if ($table === 'products') {
+            $stk = self::getProductStockKg($id);
+            if (abs($stk) > 0.01) {
+                return 'Cannot delete product: remaining stock of ' . formatMannKg($stk) . ' exists.';
+            }
+            return null;
+        }
+
+        if ($table === 'bank_accounts') {
+            $bal = self::getBankBalances()[$id] ?? 0.0;
+            if (abs($bal) > 0.01) {
+                return 'Cannot delete bank account: remaining balance of ' . money($bal) . ' exists.';
+            }
+            return null;
+        }
+
+        if ($table === 'purchase_invoices') {
+            $inv = CsvStore::find('purchase_invoices', $id);
+            if ($inv && abs((float)($inv['remaining_amount'] ?? 0)) > 0.01) {
+                return 'Cannot delete purchase ' . ($inv['invoice_number'] ?? '') . ': remaining payable balance of ' . money($inv['remaining_amount']) . ' exists.';
+            }
+            $items = array_filter(CsvStore::read('purchase_items'), fn($it) => (string)($it['purchase_id'] ?? '') === $id);
+            foreach ($items as $it) {
+                $pid = (string)($it['product_id'] ?? '');
+                if ($pid !== '' && (self::getProductStockKg($pid) - (float)($it['gross_kg'] ?? 0)) < -0.01) {
+                    return 'Cannot delete purchase: its stock has already been sold.';
+                }
+            }
+            return null;
+        }
+
+        if ($table === 'sales_invoices') {
+            $inv = CsvStore::find('sales_invoices', $id);
+            if ($inv && abs((float)($inv['remaining_amount'] ?? 0)) > 0.01) {
+                return 'Cannot delete sale ' . ($inv['invoice_number'] ?? '') . ': remaining receivable balance of ' . money($inv['remaining_amount']) . ' exists.';
+            }
+            return null;
+        }
+
+        if ($table === 'gana_purchases') {
+            $gp = CsvStore::find('gana_purchases', $id);
+            if ($gp && ($gp['status'] ?? '') === 'Sold Out') {
+                return 'Sold Out purchases cannot be deleted.';
+            }
+            if ($gp) {
+                $supBal = 0.0;
+                foreach (CsvStore::read('gana_purchase_suppliers') as $gs) {
+                    if ((string)($gs['gana_purchase_id'] ?? '') === $id) {
+                        $supBal += (float)($gs['remaining_amount'] ?? 0);
+                    }
+                }
+                $trBal = max(0.0, (float)($gp['transport_rent'] ?? 0) - (float)($gp['transport_rent_paid'] ?? 0));
+                if ($supBal > 0.01 || $trBal > 0.01) {
+                    return 'Cannot delete purchase ' . ($gp['invoice_number'] ?? '') . ': remaining supplier (' . money($supBal) . ') or transport (' . money($trBal) . ') balance exists.';
+                }
+            }
+            return null;
+        }
+
+        return null;
     }
 }

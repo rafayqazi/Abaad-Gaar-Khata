@@ -10,6 +10,21 @@ define('BASE_DIR', dirname(__DIR__));
 define('STORAGE_DIR', BASE_DIR . DIRECTORY_SEPARATOR . 'storage');
 define('KG_PER_MANN', 40.0);
 
+function currentStore(): string
+{
+    return (($_SESSION['store'] ?? 'gana') === 'cotton') ? 'cotton' : 'gana';
+}
+
+function isCottonStore(): bool
+{
+    return currentStore() === 'cotton';
+}
+
+function storeLabel(string $ganaText, string $cottonText): string
+{
+    return isCottonStore() ? $cottonText : $ganaText;
+}
+
 require_once __DIR__ . DIRECTORY_SEPARATOR . 'CsvStore.php';
 require_once __DIR__ . DIRECTORY_SEPARATOR . 'Services.php';
 

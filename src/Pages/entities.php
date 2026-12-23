@@ -30,29 +30,16 @@ function handleEntityRoute(string $route): bool
                 'notes' => ['Notes', 'text', false],
             ],
         ],
-        '/customers' => [
-            'table' => 'customers',
-            'title' => 'Customers',
-            'singular' => 'Customer',
-            'subtitle' => 'Manage customer records, sales & balances',
+        '/vehicles' => [
+            'table' => 'transporters',
+            'title' => 'Transporters & Vehicles',
+            'singular' => 'Transporter',
+            'subtitle' => 'Add transporter parties (e.g. Arbaz Khan) & manage their vehicles and unified khata',
             'fields' => [
-                'name' => ['Name', 'text', true],
+                'name' => ['Transporter Name', 'text', true],
                 'phone' => ['Phone', 'text', false],
                 'address' => ['Address', 'text', false],
-                'opening_balance' => ['Opening Balance (Rs.)', 'number', false],
                 'notes' => ['Notes', 'text', false],
-            ],
-        ],
-        '/vehicles' => [
-            'table' => 'vehicles',
-            'title' => 'Vehicles',
-            'singular' => 'Vehicle',
-            'subtitle' => 'Manage vehicles & view per-vehicle purchase ledger',
-            'fields' => [
-                'name' => ['Vehicle Name', 'text', true],
-                'registration_number' => ['Vehicle Number', 'text', false],
-                'description' => ['Notes', 'text', false],
-                'color' => ['Card Color', 'color', false],
             ],
         ],
     ];
@@ -70,20 +57,63 @@ function handleEntityRoute(string $route): bool
         $action = $_POST['action'] ?? 'create';
         if ($action === 'delete') {
             $id = (string)($_POST['id'] ?? '');
+            $blockReason = Services::canDelete($table, $id);
+            if ($blockReason !== null) {
+                setFlash($blockReason, 'error');
+                redirect($slug);
+            }
             if (CsvStore::softDelete($table, $id, '', currentUser()['name'] ?? 'Admin', 'Deleted from ' . $cfg['title'])) {
                 setFlash($cfg['singular'] . ' moved to Recycle Bin.');
             }
             redirect($slug);
-        } elseif ($action === 'pay_vehicle') {
-            $vid = trim((string)($_POST['id'] ?? ''));
+        } elseif ($action === 'add_vehicle' && $table === 'transporters') {
+            $tid = trim((string)($_POST['transporter_id'] ?? ''));
+            $vName = trim((string)($_POST['name'] ?? ''));
+            if ($tid !== '' && $vName !== '') {
+                CsvStore::insert('vehicles', [
+                    'transporter_id' => $tid,
+                    'name' => $vName,
+                    'registration_number' => trim((string)($_POST['registration_number'] ?? '')),
+                    'description' => trim((string)($_POST['description'] ?? '')),
+                    'color' => trim((string)($_POST['color'] ?? '#059669')),
+                ]);
+                setFlash('Vehicle added to transporter.');
+            }
+            redirect('vehicles?view=' . $tid);
+        } elseif ($action === 'update_vehicle' && $table === 'transporters') {
+            $tid = trim((string)($_POST['transporter_id'] ?? ''));
+            $vid = trim((string)($_POST['vehicle_id'] ?? ''));
+            if ($vid !== '') {
+                CsvStore::update('vehicles', $vid, [
+                    'name' => trim((string)($_POST['name'] ?? '')),
+                    'registration_number' => trim((string)($_POST['registration_number'] ?? '')),
+                    'description' => trim((string)($_POST['description'] ?? '')),
+                ]);
+                setFlash('Vehicle updated.');
+            }
+            redirect('vehicles?view=' . $tid);
+        } elseif ($action === 'delete_vehicle' && $table === 'transporters') {
+            $tid = trim((string)($_POST['transporter_id'] ?? ''));
+            $vid = trim((string)($_POST['vehicle_id'] ?? ''));
+            $blockReason = Services::canDelete('vehicles', $vid);
+            if ($blockReason !== null) {
+                setFlash($blockReason, 'error');
+                redirect('vehicles?view=' . $tid);
+            }
+            if (CsvStore::softDelete('vehicles', $vid, '', currentUser()['name'] ?? 'Admin', 'Deleted vehicle from transporter')) {
+                setFlash('Vehicle moved to Recycle Bin.');
+            }
+            redirect('vehicles?view=' . $tid);
+        } elseif ($action === 'pay_transporter' || $action === 'pay_vehicle') {
+            $tid = trim((string)($_POST['id'] ?? ''));
             $amt = max(0.0, (float)($_POST['amount'] ?? 0));
             $date = trim((string)($_POST['payment_date'] ?? date('Y-m-d')));
             $note = trim((string)($_POST['note'] ?? 'Transport rent payment'));
-            if ($vid !== '' && $amt > 0) {
-                $veh = CsvStore::find('vehicles', $vid);
+            if ($tid !== '' && $amt > 0) {
+                $tr = CsvStore::find('transporters', $tid);
                 CsvStore::insert('payments', [
-                    'party_type' => 'vehicle',
-                    'party_id' => $vid,
+                    'party_type' => 'transporter',
+                    'party_id' => $tid,
                     'direction' => 'out',
                     'amount' => (string)$amt,
                     'payment_date' => $date,
@@ -99,16 +129,16 @@ function handleEntityRoute(string $route): bool
                     'amount' => (string)$amt,
                     'account_type' => 'cash',
                     'bank_account_id' => '',
-                    'category' => 'Vehicle / Transport Payment',
-                    'party_name' => $veh['name'] ?? 'Vehicle',
-                    'reference_type' => 'vehicle_payment',
-                    'reference_id' => $vid,
+                    'category' => 'Transporter Payment',
+                    'party_name' => $tr['name'] ?? 'Transporter',
+                    'reference_type' => 'transporter_payment',
+                    'reference_id' => $tid,
                     'description' => $note,
                     'created_by' => currentUser()['name'] ?? 'Admin',
                 ]);
-                setFlash('Vehicle payment recorded.');
+                setFlash('Transporter payment recorded.');
             }
-            redirect('vehicles?view=' . $vid);
+            redirect('vehicles?view=' . $tid);
         } elseif ($action === 'pay_salary') {
             $eid = trim((string)($_POST['id'] ?? ''));
             $amt = max(0.0, (float)($_POST['amount'] ?? 0));
@@ -167,6 +197,7 @@ function handleEntityRoute(string $route): bool
         }
     }
 
+    $transporterStats = $table === 'transporters' ? Services::getAllTransporterStats() : [];
     $rows = CsvStore::read($table);
     if ($table === 'suppliers' && in_array($route, ['/farmers', '/suppliers'], true)) {
         $partyType = $route === '/farmers' ? 'farmer' : 'supplier';
@@ -177,8 +208,7 @@ function handleEntityRoute(string $route): bool
     }
     $supplierStats = $table === 'suppliers' ? Services::getAllSupplierStats() : [];
     $customerStats = $table === 'customers' ? Services::getAllCustomerStats() : [];
-    $vehicleStats = $table === 'vehicles' ? Services::getAllVehicleStats() : [];
-    $purchases = $table === 'vehicles' ? CsvStore::read('purchase_invoices') : [];
+    $purchases = $table === 'transporters' ? CsvStore::read('purchase_invoices') : [];
 
     // Dedicated Full-Page Ledger if ?view=ID
     $viewId = trim((string)($_GET['view'] ?? ''));
@@ -247,35 +277,72 @@ function handleEntityRoute(string $route): bool
                 }
                 if (empty($sRows) && empty($gaRows) && empty($payRows)) echo '<tr><td colspan="6" style="text-align:center;color:var(--muted)">No ledger entries yet.</td></tr>';
                 echo '</tbody></table></div></section>';
-            } elseif ($table === 'vehicles') {
-                $vs = $vehicleStats[$viewId] ?? ['trips' => 0, 'total_kg' => 0, 'rent_total' => 0, 'paid_total' => 0, 'balance' => 0];
-                $vPur = array_filter($purchases, fn($p) => (string)($p['vehicle_id'] ?? '') === $viewId);
-                $vGana = array_filter(CsvStore::read('gana_purchases'), fn($gp) => (string)($gp['vehicle_id'] ?? '') === $viewId);
-                $vPays = array_filter(CsvStore::read('payments'), fn($pay) => ($pay['party_type'] ?? '') === 'vehicle' && (string)($pay['party_id'] ?? '') === $viewId);
+            } elseif ($table === 'transporters') {
+                $ts = $transporterStats[$viewId] ?? ['vehicles' => [], 'vehicle_count' => 0, 'trips' => 0, 'total_kg' => 0, 'rent_total' => 0, 'paid_total' => 0, 'balance' => 0];
+                $tVehs = $ts['vehicles'];
+                $vIds = array_map(fn($v) => (string)$v['id'], $tVehs);
+                $vMap = Services::indexBy($tVehs);
+                $vPur = array_filter($purchases, fn($p) => (string)($p['transporter_id'] ?? '') === $viewId || ((string)($p['transporter_id'] ?? '') === '' && in_array((string)($p['vehicle_id'] ?? ''), $vIds, true)));
+                $vGana = array_filter(CsvStore::read('gana_purchases'), fn($gp) => (string)($gp['transporter_id'] ?? '') === $viewId || ((string)($gp['transporter_id'] ?? '') === '' && in_array((string)($gp['vehicle_id'] ?? ''), $vIds, true)));
+                $vPays = array_filter(CsvStore::read('payments'), fn($pay) => (($pay['party_type'] ?? '') === 'transporter' && (string)($pay['party_id'] ?? '') === $viewId) || (($pay['party_type'] ?? '') === 'vehicle' && in_array((string)($pay['party_id'] ?? ''), $vIds, true)));
                 $sups = Services::indexBy(CsvStore::read('suppliers'));
 
                 echo '<div class="kpi-grid">';
-                echo '<div class="kpi-card"><div><span>Total Trips</span><strong>' . $vs['trips'] . '</strong></div><div class="kpi-icon">' . Layout::icon('truck', 20) . '</div></div>';
-                echo '<div class="kpi-card"><div><span>Total Weight</span><strong>' . h(formatMannKg($vs['total_kg'])) . '</strong></div><div class="kpi-icon">' . Layout::icon('package', 20) . '</div></div>';
-                echo '<div class="kpi-card"><div><span>Rent Earned</span><strong>' . h(money($vs['rent_total'])) . '</strong></div><div class="kpi-icon">' . Layout::icon('dollar-sign', 20) . '</div></div>';
-                echo '<div class="kpi-card"><div><span>Paid</span><strong>' . h(money($vs['paid_total'])) . '</strong></div><div class="kpi-icon">' . Layout::icon('wallet', 20) . '</div></div>';
-                echo '<div class="kpi-card"><div><span>Balance Payable</span><strong>' . h(money($vs['balance'])) . '</strong></div><div class="kpi-icon gold">' . Layout::icon('arrow-up-right', 20) . '</div></div>';
+                echo '<div class="kpi-card"><div><span>Vehicles</span><strong>' . $ts['vehicle_count'] . '</strong></div><div class="kpi-icon">' . Layout::icon('truck', 20) . '</div></div>';
+                echo '<div class="kpi-card"><div><span>Total Trips</span><strong>' . $ts['trips'] . '</strong></div><div class="kpi-icon">' . Layout::icon('shopping-cart', 20) . '</div></div>';
+                echo '<div class="kpi-card"><div><span>Total Weight</span><strong>' . h(formatMannKg($ts['total_kg'])) . '</strong></div><div class="kpi-icon">' . Layout::icon('package', 20) . '</div></div>';
+                echo '<div class="kpi-card"><div><span>Rent Earned</span><strong>' . h(money($ts['rent_total'])) . '</strong></div><div class="kpi-icon">' . Layout::icon('dollar-sign', 20) . '</div></div>';
+                echo '<div class="kpi-card"><div><span>Paid</span><strong>' . h(money($ts['paid_total'])) . '</strong></div><div class="kpi-icon">' . Layout::icon('wallet', 20) . '</div></div>';
+                echo '<div class="kpi-card"><div><span>Balance Payable</span><strong>' . h(money($ts['balance'])) . '</strong></div><div class="kpi-icon gold">' . Layout::icon('arrow-up-right', 20) . '</div></div>';
                 echo '</div>';
 
-                echo '<section class="panel" style="margin-bottom:18px"><h3>Trip &amp; Payment History</h3><div class="table-wrap"><table><thead><tr><th>Invoice</th><th>Type</th><th>Party</th><th>Date</th><th>Weight</th><th>Rent / Paid</th></tr></thead><tbody>';
+                // Vehicles under this Transporter
+                echo '<section class="panel" style="margin-bottom:18px"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px"><h3 style="margin:0">' . h($viewRec['name']) . ' — Vehicles (' . count($tVehs) . ')</h3><button type="button" class="btn-primary no-print" onclick="openModal(\'addTransVehModal\')">' . Layout::icon('plus', 15) . ' Add Vehicle</button></div>';
+                if (empty($tVehs)) {
+                    echo '<div class="empty-state">No vehicles added under this transporter yet. Click "Add Vehicle" to add trucks, tractors, etc.</div>';
+                } else {
+                    echo '<div class="table-wrap"><table><thead><tr><th>Vehicle Name</th><th>Vehicle Number</th><th>Notes</th><th class="no-print">Actions</th></tr></thead><tbody>';
+                    foreach ($tVehs as $tv) {
+                        $tvJson = h(json_encode($tv, JSON_UNESCAPED_UNICODE));
+                        echo '<tr><td><strong>' . h($tv['name']) . '</strong></td><td><span class="badge gray">' . h($tv['registration_number'] ?: 'No Number') . '</span></td><td>' . h($tv['description'] ?: '—') . '</td>';
+                        echo '<td class="no-print" style="display:flex;gap:6px"><button type="button" class="btn-icon" title="Edit Vehicle" onclick=\'openEditTransVeh(' . $tvJson . ')\'>' . Layout::icon('edit', 14) . '</button>';
+                        echo '<form method="post" data-confirm="Delete this vehicle from transporter?" style="display:inline"><input type="hidden" name="csrf" value="' . h(csrfToken()) . '"><input type="hidden" name="action" value="delete_vehicle"><input type="hidden" name="transporter_id" value="' . h($viewId) . '"><input type="hidden" name="vehicle_id" value="' . h($tv['id']) . '"><button type="submit" class="btn-icon danger">' . Layout::icon('trash2', 14) . '</button></form></td></tr>';
+                    }
+                    echo '</tbody></table></div>';
+                }
+                echo '</section>';
+
+                // Unified Trip & Payment History across all vehicles of this Transporter
+                echo '<section class="panel" style="margin-bottom:18px"><h3>Transporter Khata (All Vehicles Trips &amp; Payments)</h3><div class="table-wrap"><table><thead><tr><th>Invoice</th><th>Type</th><th>Vehicle</th><th>Party / Note</th><th>Date</th><th>Weight</th><th>Rent / Paid</th></tr></thead><tbody>';
                 foreach ($vPur as $p) {
-                    echo '<tr><td><strong>' . h($p['invoice_number']) . '</strong></td><td>Wheat Purchase</td><td>' . h($sups[(string)$p['supplier_id']]['name'] ?? '—') . '</td><td>' . h($p['purchase_date']) . '</td><td>' . number_format((float)$p['gross_kg'], 0) . ' kg</td><td>' . h(money($p['transport_rent'])) . '</td></tr>';
+                    $vn = $vMap[(string)($p['vehicle_id'] ?? '')]['name'] ?? '—';
+                    echo '<tr><td><strong>' . h($p['invoice_number']) . '</strong></td><td>Wheat Purchase</td><td>' . h($vn) . '</td><td>' . h($sups[(string)$p['supplier_id']]['name'] ?? '—') . '</td><td>' . h($p['purchase_date']) . '</td><td>' . number_format((float)$p['gross_kg'], 0) . ' kg</td><td>' . h(money($p['transport_rent'])) . '</td></tr>';
                 }
                 foreach ($vGana as $gp) {
-                    echo '<tr><td><strong>' . h($gp['invoice_number']) . '</strong></td><td>Gana Purchase</td><td>Composite</td><td>' . h($gp['purchase_date']) . '</td><td>' . number_format((float)$gp['total_gross_kg'], 0) . ' kg</td><td>' . h(money($gp['transport_rent'] ?? 0)) . '</td></tr>';
+                    $vn = $vMap[(string)($gp['vehicle_id'] ?? '')]['name'] ?? '—';
+                    echo '<tr><td><strong>' . h($gp['invoice_number']) . '</strong></td><td>' . storeLabel('Gana Purchase', 'Cotton Purchase') . '</td><td>' . h($vn) . '</td><td>Composite</td><td>' . h($gp['purchase_date']) . '</td><td>' . number_format((float)$gp['total_gross_kg'], 0) . ' kg</td><td>' . h(money($gp['transport_rent'] ?? 0)) . '</td></tr>';
                 }
                 foreach ($vPays as $pay) {
-                    echo '<tr><td>Payment</td><td>Cash Out</td><td>' . h($pay['note']) . '</td><td>' . h($pay['payment_date']) . '</td><td>—</td><td><strong style="color:var(--emerald)">-' . h(money($pay['amount'])) . '</strong></td></tr>';
+                    echo '<tr><td>Payment</td><td>Cash Out</td><td>—</td><td>' . h($pay['note']) . '</td><td>' . h($pay['payment_date']) . '</td><td>—</td><td><strong style="color:var(--emerald)">-' . h(money($pay['amount'])) . '</strong></td></tr>';
                 }
-                if (empty($vPur) && empty($vGana) && empty($vPays)) echo '<tr><td colspan="6" style="text-align:center;color:var(--muted)">No vehicle trips or payments yet.</td></tr>';
+                if (empty($vPur) && empty($vGana) && empty($vPays)) echo '<tr><td colspan="7" style="text-align:center;color:var(--muted)">No trips or payments recorded yet.</td></tr>';
                 echo '</tbody></table></div></section>';
 
-                echo '<section class="panel no-print"><h3>Record Vehicle Payment</h3><form method="post" class="form-grid-3" style="align-items:end"><input type="hidden" name="csrf" value="' . h(csrfToken()) . '"><input type="hidden" name="action" value="pay_vehicle"><input type="hidden" name="id" value="' . h($viewId) . '"><label>Pay Rent (Rs.)<input type="number" step="0.01" name="amount" required></label><label>Date<input type="date" name="payment_date" value="' . h(date('Y-m-d')) . '" required></label><button type="submit" class="btn-primary">Pay Vehicle</button></form></section>';
+                echo '<section class="panel no-print"><h3>Record Payment to ' . h($viewRec['name']) . '</h3><form method="post" class="form-grid-3" style="align-items:end"><input type="hidden" name="csrf" value="' . h(csrfToken()) . '"><input type="hidden" name="action" value="pay_transporter"><input type="hidden" name="id" value="' . h($viewId) . '"><label>Pay Rent (Rs.)<input type="number" step="0.01" name="amount" required></label><label>Date<input type="date" name="payment_date" value="' . h(date('Y-m-d')) . '" required></label><label>Note<input type="text" name="note" value="Transport rent payment"></label><button type="submit" class="btn-primary">Pay Transporter</button></form></section>';
+
+                // Add & Edit Vehicle Modals for this Transporter
+                echo '<dialog class="modal" id="addTransVehModal"><div class="modal-head"><h2>Add Vehicle to ' . h($viewRec['name']) . '</h2><button type="button" class="btn-icon" onclick="closeModal(this)">' . Layout::icon('x', 16) . '</button></div>';
+                echo '<form method="post"><input type="hidden" name="csrf" value="' . h(csrfToken()) . '"><input type="hidden" name="action" value="add_vehicle"><input type="hidden" name="transporter_id" value="' . h($viewId) . '">';
+                echo '<div class="form-grid"><label>Vehicle Name (e.g. Truck, Tractor)<input type="text" name="name" required></label><label>Vehicle Number (e.g. TLY-1122)<input type="text" name="registration_number" required></label></div>';
+                echo '<label>Notes<input type="text" name="description"></label>';
+                echo '<div class="form-actions"><button type="button" class="btn-muted" onclick="closeModal(this)">Cancel</button><button type="submit" class="btn-primary">Add Vehicle</button></div></form></dialog>';
+
+                echo '<dialog class="modal" id="editTransVehModal"><div class="modal-head"><h2>Edit Vehicle</h2><button type="button" class="btn-icon" onclick="closeModal(this)">' . Layout::icon('x', 16) . '</button></div>';
+                echo '<form method="post"><input type="hidden" name="csrf" value="' . h(csrfToken()) . '"><input type="hidden" name="action" value="update_vehicle"><input type="hidden" name="transporter_id" value="' . h($viewId) . '"><input type="hidden" name="vehicle_id" id="etv_id">';
+                echo '<div class="form-grid"><label>Vehicle Name<input type="text" name="name" id="etv_name" required></label><label>Vehicle Number<input type="text" name="registration_number" id="etv_reg" required></label></div>';
+                echo '<label>Notes<input type="text" name="description" id="etv_desc"></label>';
+                echo '<div class="form-actions"><button type="button" class="btn-muted" onclick="closeModal(this)">Cancel</button><button type="submit" class="btn-primary">Save Vehicle</button></div></form></dialog>';
+                echo '<script>function openEditTransVeh(v){document.getElementById("etv_id").value=v.id||"";document.getElementById("etv_name").value=v.name||"";document.getElementById("etv_reg").value=v.registration_number||"";document.getElementById("etv_desc").value=v.description||"";openModal("editTransVehModal");}</script>';
             } elseif ($table === 'employees') {
                 $ePays = array_filter(CsvStore::read('payments'), fn($pay) => ($pay['party_type'] ?? '') === 'employee' && (string)($pay['party_id'] ?? '') === $viewId);
                 $totPaid = array_sum(array_map(fn($p) => (float)($p['amount'] ?? 0), $ePays));
@@ -323,8 +390,8 @@ function handleEntityRoute(string $route): bool
             echo '<article class="entity-card" data-search-item data-search-text="' . h($searchTxt) . '" onclick="if(!event.target.closest(\'button,a,form\'))window.location.href=\'' . h($slug . '?view=' . $id) . '\'" style="cursor:pointer">';
             echo '<div class="entity-head"><div class="avatar"' . (!empty($r['color']) ? ' style="background:' . h($r['color']) . '"' : '') . '>' . h($initial) . '</div>';
             echo '<div class="entity-title"><strong>' . h($name) . '</strong>';
-            if ($table === 'vehicles') {
-                echo '<span>' . h($r['registration_number'] ?: 'No reg. number') . '</span>';
+            if ($table === 'transporters') {
+                echo '<span>' . h($r['phone'] ?: 'Transporter') . ($r['address'] ? ' • ' . h($r['address']) : '') . '</span>';
             } elseif ($table === 'employees') {
                 echo '<span>' . h($r['designation'] ?: 'Staff') . ' • ' . h($r['phone'] ?? '') . '</span>';
             } else {
@@ -338,9 +405,9 @@ function handleEntityRoute(string $route): bool
             } elseif ($table === 'customers') {
                 $st = $customerStats[$id] ?? ['sales_total' => 0, 'paid_total' => 0, 'balance' => 0];
                 echo '<div class="entity-stats"><div><span>Purchases</span><strong>' . h(money($st['sales_total'])) . '</strong></div><div><span>Paid</span><strong>' . h(money($st['paid_total'])) . '</strong></div><div><span>Balance</span><strong>' . h(money($st['balance'])) . '</strong></div></div>';
-            } elseif ($table === 'vehicles') {
-                $vs = $vehicleStats[$id] ?? ['trips' => 0, 'rent_total' => 0, 'paid_total' => 0, 'balance' => 0];
-                echo '<div class="entity-stats"><div><span>Trips</span><strong>' . $vs['trips'] . '</strong></div><div><span>Rent Earned</span><strong>' . h(money($vs['rent_total'])) . '</strong></div><div><span>Balance</span><strong>' . h(money($vs['balance'])) . '</strong></div></div>';
+            } elseif ($table === 'transporters') {
+                $ts = $transporterStats[$id] ?? ['vehicle_count' => 0, 'trips' => 0, 'rent_total' => 0, 'balance' => 0];
+                echo '<div class="entity-stats"><div><span>Vehicles / Trips</span><strong>' . $ts['vehicle_count'] . ' / ' . $ts['trips'] . '</strong></div><div><span>Rent Earned</span><strong>' . h(money($ts['rent_total'])) . '</strong></div><div><span>Balance</span><strong>' . h(money($ts['balance'])) . '</strong></div></div>';
             } elseif ($table === 'employees') {
                 echo '<div class="entity-stats" style="grid-template-columns:1fr 1fr"><div><span>Salary</span><strong>' . h(money((float)($r['salary'] ?? 0))) . '</strong></div><div><span>Status</span><strong>' . h($r['status'] ?: 'Active') . '</strong></div></div>';
             }

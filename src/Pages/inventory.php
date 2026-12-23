@@ -12,6 +12,11 @@ function handleInventoryRoute(string $route): bool
         $action = $_POST['action'] ?? 'create';
         if ($action === 'delete_product') {
             $id = (string)($_POST['id'] ?? '');
+            $blockReason = Services::canDelete('products', $id);
+            if ($blockReason !== null) {
+                setFlash($blockReason, 'error');
+                redirect('flour-inventory');
+            }
             CsvStore::softDelete('products', $id, '', currentUser()['name'] ?? 'Admin', 'Deleted product');
             setFlash('Product moved to Recycle Bin.');
         } elseif ($action === 'update_product') {

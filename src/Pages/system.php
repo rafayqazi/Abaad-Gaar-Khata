@@ -72,7 +72,7 @@ function handleSystemRoutes(string $route): bool
                     $zip->addFile($csvFile, basename($csvFile));
                 }
                 $zip->close();
-                $filename = 'shahwaiz-tradar-backup-' . date('Y-m-d-His') . '.zip';
+                $filename = 'abadgaar-khata-' . currentStore() . '-backup-' . date('Y-m-d-His') . '.zip';
                 header('Content-Type: application/zip');
                 header('Content-Disposition: attachment; filename="' . $filename . '"');
                 header('Content-Length: ' . filesize($zipPath));
@@ -98,9 +98,11 @@ function handleSystemRoutes(string $route): bool
                 }
 
                 foreach (CsvStore::SCHEMAS as $table => $headers) {
+                    if ($table === 'users') {
+                        continue;
+                    }
                     CsvStore::write($table, [], $headers);
                 }
-                CsvStore::write('users', [$account], CsvStore::SCHEMAS['users']);
 
                 setFlash('Software database formatted successfully. Application records were removed.');
                 redirect('backup');
@@ -280,7 +282,7 @@ function submitDatabaseFormat(event) {
                     $zip->addFile($csvFile, basename($csvFile));
                 }
                 $zip->close();
-                $filename = 'shahwaiz-tradar-backup-' . date('Y-m-d-His') . '.zip';
+                $filename = 'abadgaar-khata-' . currentStore() . '-backup-' . date('Y-m-d-His') . '.zip';
                 header('Content-Type: application/zip');
                 header('Content-Disposition: attachment; filename="' . $filename . '"');
                 header('Content-Length: ' . filesize($zipPath));
