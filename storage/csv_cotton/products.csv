@@ -1,4 +1,0 @@
-id,name,category,opening_stock_kg,purchase_rate,sale_rate,active,created_at,updated_at
-1,"Cotton (Phutti)",gana,0,8500,9000,1,2026-12-22T15:40:22+00:00,2026-12-22T15:40:22+00:00
-2,"Lint Cotton (Rui)",flour,0,18000,19500,1,2026-12-22T15:40:22+00:00,2026-12-22T15:40:22+00:00
-3,"Cotton Seed (Banola)",flour,0,3200,3500,1,2026-12-22T15:40:22+00:00,2026-12-22T15:40:22+00:00

@@ -1,3 +1,5 @@
 # Runtime/application data
 storage/csv/*.csv
+storage/csv_cotton/*.csv
+storage/**
 
