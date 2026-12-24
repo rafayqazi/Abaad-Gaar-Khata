@@ -35,12 +35,12 @@ function handleReportsRoute(string $route): bool
         'customers' => 'Customers',
     ];
 
-    $waText = ($settings['company_name'] ?: 'Shahwaiz Tradar') . " - Report (" . ($tabs[$tab] ?? 'Summary') . ")\n"
+    $waText = ($settings['company_name'] ?: APP_TITLE) . " - Report (" . ($tabs[$tab] ?? 'Summary') . ")\n"
         . "Sales: " . money($dash['sales_total']) . "\n"
         . "Purchases: " . money($dash['purchase_total']) . "\n"
         . "Expenses: " . money($dash['expenses']) . "\n"
         . "Net Profit: " . money($dash['net_profit']) . "\n"
-        . "Cash in Hand: " . money($cash['cash_in_hand']) . "\n"
+        . "Cash In: " . money($cash['cash_in_hand']) . "\n"
         . "Generated: " . date('d M Y h:i A');
     $waUrl = 'https://wa.me/?text=' . rawurlencode($waText);
 
@@ -60,25 +60,37 @@ function handleReportsRoute(string $route): bool
     }
     echo '</div>';
 
-    echo '<section class="panel" id="reportPreview">';
-    echo '<div style="display:flex;justify-content:space-between;align-items:flex-start;border-bottom:2px solid var(--border);padding-bottom:14px;margin-bottom:18px">';
-    echo '<div><h2 style="margin:0;color:var(--primary)">' . h($settings['company_name']) . '</h2><p style="margin:2px 0;color:var(--muted);font-size:13px">' . h($settings['address']) . ' • ' . h($settings['phone']) . '</p></div>';
-    echo '<div style="text-align:right"><strong style="display:block">' . h($tabs[$tab] ?? 'Report') . '</strong><small style="color:var(--muted)">Generated: ' . h(date('d M Y h:i A')) . '</small></div>';
+    $periodLabel = match ($range['period']) {
+        'today' => 'Today (' . date('d M Y') . ')',
+        'yesterday' => 'Yesterday (' . date('d M Y', strtotime('-1 day')) . ')',
+        'week' => 'This Week',
+        'month' => 'This Month (' . date('M Y') . ')',
+        'custom' => ($range['from'] ?: 'Start') . ' to ' . ($range['to'] ?: 'End'),
+        default => 'All Time',
+    };
+
+    echo '<section class="panel report-sheet" id="reportPreview">';
+    echo '<div class="report-banner">';
+    echo '<div class="report-brand">';
+    echo '<div class="report-logo">' . Layout::icon(storeLabel('leaf', 'cotton'), 24) . '</div>';
+    echo '<div><h2>' . h($settings['company_name']) . '</h2><p>' . h($settings['address']) . ($settings['phone'] ? ' &nbsp;•&nbsp; ' . h($settings['phone']) : '') . '</p></div>';
     echo '</div>';
+    echo '<div class="report-meta">';
+    echo '<span class="report-tag">' . h($tabs[$tab] ?? 'Report') . '</span>';
+    echo '<small>Period: <strong>' . h($periodLabel) . '</strong></small>';
+    echo '<small>Generated: ' . h(date('d M Y, h:i A')) . '</small>';
+    echo '</div></div>';
 
     if ($tab === 'daily') {
-        echo '<div class="kpi-grid">';
-        echo '<div class="kpi-card"><div><span>Revenue / Sales</span><strong>' . h(money($dash['sales_total'])) . '</strong></div></div>';
-        echo '<div class="kpi-card"><div><span>Purchases</span><strong>' . h(money($dash['purchase_total'])) . '</strong></div></div>';
-        echo '<div class="kpi-card"><div><span>Expenses</span><strong>' . h(money($dash['expenses'])) . '</strong></div></div>';
-        echo '<div class="kpi-card"><div><span>Net Profit</span><strong>' . h(money($dash['net_profit'])) . '</strong></div></div>';
-        echo '<div class="kpi-card"><div><span>Cash in Hand</span><strong>' . h(money($cash['cash_in_hand'])) . '</strong></div></div>';
-        echo '<div class="kpi-card"><div><span>Cash in Bank</span><strong>' . h(money($cash['cash_in_bank'])) . '</strong></div></div>';
-        echo '<div class="kpi-card"><div><span>Cash In</span><strong>' . h(money($cash['total_cash_in'])) . '</strong></div></div>';
-        echo '<div class="kpi-card"><div><span>Cash Out</span><strong>' . h(money($cash['total_cash_out'])) . '</strong></div></div>';
-        echo '<div class="kpi-card"><div><span>Receivable</span><strong>' . h(money($dash['receivable'])) . '</strong></div></div>';
-        echo '<div class="kpi-card"><div><span>Payable</span><strong>' . h(money($dash['payable'])) . '</strong></div></div>';
-        echo '<div class="kpi-card"><div><span>Net Position</span><strong>' . h(money($dash['receivable'] - $dash['payable'])) . '</strong></div></div>';
+        echo '<div class="report-kpi-grid">';
+        echo '<div class="report-kpi"><div class="rk-head"><span>Revenue / Sales</span>' . Layout::icon('trending-up', 16) . '</div><strong>' . h(money($dash['sales_total'])) . '</strong></div>';
+        echo '<div class="report-kpi"><div class="rk-head"><span>Purchases</span>' . Layout::icon('shopping-cart', 16) . '</div><strong>' . h(money($dash['purchase_total'])) . '</strong></div>';
+        echo '<div class="report-kpi"><div class="rk-head"><span>Expenses</span>' . Layout::icon('receipt', 16) . '</div><strong>' . h(money($dash['expenses'])) . '</strong></div>';
+        echo '<div class="report-kpi accent-green"><div class="rk-head"><span>Net Profit</span>' . Layout::icon('dollar-sign', 16) . '</div><strong>' . h(money($dash['net_profit'])) . '</strong></div>';
+        echo '<div class="report-kpi accent-green"><div class="rk-head"><span>Cash In</span>' . Layout::icon('arrow-down-left', 16) . '</div><strong>' . h(money($cash['cash_in_hand'])) . '</strong></div>';
+        echo '<div class="report-kpi accent-red"><div class="rk-head"><span>Cash Out</span>' . Layout::icon('arrow-up-right', 16) . '</div><strong>' . h(money($cash['total_cash_out'])) . '</strong></div>';
+        echo '<div class="report-kpi"><div class="rk-head"><span>Receivable</span>' . Layout::icon('users', 16) . '</div><strong>' . h(money($dash['receivable'])) . '</strong></div>';
+        echo '<div class="report-kpi accent-gold"><div class="rk-head"><span>Payable</span>' . Layout::icon('wallet', 16) . '</div><strong>' . h(money($dash['payable'])) . '</strong></div>';
         echo '</div>';
     } elseif ($tab === 'purchases') {
         echo '<div class="table-wrap"><table><thead><tr><th>Invoice</th><th>Farmer</th><th>Date</th><th>Net KG</th><th>Payable</th><th>Paid</th></tr></thead><tbody>';

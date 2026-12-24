@@ -24,22 +24,22 @@ function handleDashboardRoute(): void
     echo '</div></div></section>';
 
     $kpis = [
-        ['Purchase', money($data['purchase_total']), 'Selected period', 'shopping-cart', ''],
-        ['Sales', money($data['sales_total']), 'Selected period', 'shopping-bag', ''],
-        ['Final Stock', formatMannKg($data['final_stock_kg']), number_format($data['final_stock_kg'], 0) . ' KG in inventory', 'package', ''],
-        ['Net Profit', money($data['net_profit']), 'Sales - Purchases - Expenses', 'trending-up', $data['net_profit'] < 0 ? 'red' : ''],
-        ['Cash In', money($data['cash_in']), 'Inflow in period', 'arrow-down-left', ''],
-        ['Cash Out', money($data['cash_out']), 'Outflow in period', 'arrow-up-right', 'gold'],
-        ['Expenses', money($data['expenses']), 'Operating expenses', 'receipt', 'red'],
-        ['Receivable', money($data['receivable']), 'From customers', 'dollar-sign', ''],
-        ['Payable', money($data['payable']), 'To farmers/suppliers', 'wallet', 'gold'],
+        ['Purchase', money($data['purchase_total']), 'Selected period', 'shopping-cart', '', 'purchases'],
+        ['Sales', money($data['sales_total']), 'Selected period', 'shopping-bag', '', 'gana-sale'],
+        ['Final Stock', formatMannKg($data['final_stock_kg']), number_format($data['final_stock_kg'], 0) . ' KG in inventory', 'package', '', 'gana-inventory'],
+        ['Net Profit', money($data['net_profit']), 'Sales - Purchases - Expenses', 'trending-up', $data['net_profit'] < 0 ? 'red' : '', 'reports?tab=daily'],
+        ['Cash In', money($data['cash_in']), 'Inflow in period', 'arrow-down-left', '', 'cash-flow'],
+        ['Cash Out', money($data['cash_out']), 'Outflow in period', 'arrow-up-right', 'gold', 'cash-flow'],
+        ['Expenses', money($data['expenses']), 'Operating expenses', 'receipt', 'red', 'expenses'],
+        ['Receivable', money($data['receivable']), 'From customers', 'dollar-sign', '', 'receivable-payable'],
+        ['Payable', money($data['payable']), 'To farmers/suppliers/transporters', 'wallet', 'gold', 'receivable-payable'],
     ];
     echo '<section class="dash-section" id="dashSec_kpis">';
     echo '<button type="button" class="dash-sec-head" onclick="toggleDashSection(\'kpis\')"><span>Key Financial &amp; Stock Metrics</span>' . Layout::icon('chevron-down', 17) . '</button>';
     echo '<div class="dash-sec-body"><div class="kpi-grid">';
-    foreach ($kpis as [$label, $val, $sub, $icon, $colorClass]) {
-        echo '<div class="kpi-card"><div><span>' . h($label) . '</span><strong>' . h($val) . '</strong><small>' . h($sub) . '</small></div>';
-        echo '<div class="kpi-icon ' . h($colorClass) . '">' . Layout::icon($icon, 20) . '</div></div>';
+    foreach ($kpis as [$label, $val, $sub, $icon, $colorClass, $href]) {
+        echo '<a class="kpi-card clickable" href="' . h($href) . '"><div><span>' . h($label) . '</span><strong>' . h($val) . '</strong><small>' . h($sub) . '</small></div>';
+        echo '<div class="kpi-icon ' . h($colorClass) . '">' . Layout::icon($icon, 20) . '</div></a>';
     }
     echo '</div></div></section>';
 

@@ -61,7 +61,7 @@ final class Layout
             'Master Records' => [
                 ['/farmers', 'Farmers', 'users'],
                 ['/suppliers', 'Suppliers', 'contact'],
-                ['/vehicles', 'Vehicles', 'truck'],
+                ['/vehicles', 'Transporter', 'truck'],
             ],
             'Finance' => [
                 ['/receivable-payable', 'Receivable & Payable', 'arrow-left-right'],
@@ -92,7 +92,7 @@ final class Layout
         echo '<title>' . h($title) . ' - ' . h($companyName) . '</title>';
         $favicon = !empty($settings['company_logo']) ? $settings['company_logo'] : 'assets/favicon.svg';
         echo '<link rel="icon" href="' . h($favicon) . '">';
-        echo '<link rel="stylesheet" href="assets/style.php?v=10">';
+        echo '<link rel="stylesheet" href="assets/style.php?v=11">';
         echo '</head><body class="' . (isCottonStore() ? 'store-cotton' : 'store-gana') . '">';
         echo '<script>if(localStorage.getItem("sidebarCollapsed")==="1"&&window.innerWidth>900)document.body.classList.add("sidebar-collapsed");</script>';
 
@@ -109,6 +109,11 @@ final class Layout
         echo '</div>';
         echo '<button type="button" class="sidebar-collapse-btn" onclick="toggleSidebarCollapse()" title="Toggle Sidebar">' . self::icon('menu', 18) . '</button>';
         echo '<button type="button" class="drawer-close" onclick="toggleDrawer(false)" aria-label="Close menu">' . self::icon('x', 18) . '</button>';
+        echo '</div>';
+
+        echo '<div class="sidebar-store-bar">';
+        echo '<a href="switch-store?to=gana" class="sidebar-store-btn' . (!isCottonStore() ? ' active' : '') . '">' . self::icon('leaf', 14) . '<span>Ganna</span></a>';
+        echo '<a href="switch-store?to=cotton" class="sidebar-store-btn' . (isCottonStore() ? ' active' : '') . '">' . self::icon('cotton', 14) . '<span>Cotton</span></a>';
         echo '</div>';
 
         echo '<nav class="sidebar-nav">';
@@ -134,7 +139,7 @@ final class Layout
         echo '<button type="button" class="menu-btn" onclick="toggleDrawer(true)" aria-label="Open menu">' . self::icon('menu', 20) . '</button>';
         echo '<div class="top-search">' . self::icon('search', 16) . '<input type="search" id="globalSearchInput" placeholder="Search current page..." oninput="filterCurrentPage(this.value)"><kbd class="search-kbd">/</kbd></div>';
         echo '<div class="top-actions">';
-        echo '<div class="store-switcher hide-sm" title="Switch Store">';
+        echo '<div class="store-switcher" title="Switch Store">';
         echo '<a href="switch-store?to=gana" class="store-switch-pill' . (!isCottonStore() ? ' active' : '') . '">' . self::icon('leaf', 13) . '<span>Ganna</span></a>';
         echo '<a href="switch-store?to=cotton" class="store-switch-pill' . (isCottonStore() ? ' active' : '') . '">' . self::icon('cotton', 13) . '<span>Cotton</span></a>';
         echo '</div>';

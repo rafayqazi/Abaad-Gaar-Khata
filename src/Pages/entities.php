@@ -488,9 +488,12 @@ function handleEntityRoute(string $route): bool
                 echo '<form method="post"><input type="hidden" name="csrf" value="' . h(csrfToken()) . '"><input type="hidden" name="action" value="pay_transporter"><input type="hidden" name="id" id="transportPayId">';
                 echo '<div class="form-grid"><label>Vehicle<select name="vehicle_id" id="transportPayVehicle" required><option value="">Select Vehicle</option>';
                 foreach ($tVehs as $tv) {
-                    echo '<option value="' . h($tv['id']) . '">' . h($tv['registration_number'] ?: $tv['name']) . '</option>';
+                    $vBal = (float)($tv['balance'] ?? 0);
+                    $vLbl = ($tv['registration_number'] ?: $tv['name']) . ($vBal > 0.01 ? ' — Due: ' . money($vBal) : ' — Settled (Rs. 0)');
+                    echo '<option value="' . h($tv['id']) . '" data-balance="' . h((string)$vBal) . '"' . ($vBal <= 0.01 ? ' disabled' : '') . '>' . h($vLbl) . '</option>';
                 }
                 echo '</select></label><label>Amount (Rs.)<input type="number" step="0.01" min="0.01" name="amount" id="transportPayAmount" required></label></div>';
+                echo '<label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-weight:600;margin-top:-4px"><input type="checkbox" id="transportPayFull" style="width:auto;margin:0"> Pay in Full</label>';
                 echo '<div id="transportPayWarning" style="display:none;color:#b91c1c;font-size:13px"></div>';
                 echo '<div class="form-grid"><label>Date<input type="date" name="payment_date" value="' . h(date('Y-m-d')) . '" required></label><label>Note<input type="text" name="note" value="Transport rent payment"></label></div>';
                 echo '<div class="form-actions"><button type="button" class="btn-muted" onclick="closeModal(this)">Cancel</button><button type="submit" class="btn-primary">Record Payment</button></div></form></dialog>';
@@ -500,11 +503,37 @@ function openTransportPay(data){
   var balance=parseFloat(data.balance||0)||0;
   document.getElementById("transportPayId").value=data.id||"";
   document.getElementById("transportPayTitle").textContent="Pay "+(data.name||"Transporter")+" — Balance Due: Rs. "+balance.toLocaleString(undefined,{maximumFractionDigits:2});
+  var sel=document.getElementById("transportPayVehicle");
+  if(sel && Array.isArray(data.vehicles)){
+    sel.innerHTML=\'<option value="">Select Vehicle</option>\';
+    data.vehicles.forEach(function(v){
+      var vBal=parseFloat(v.balance||0)||0;
+      var opt=document.createElement("option");
+      opt.value=v.id||"";
+      opt.setAttribute("data-balance", String(vBal));
+      var label=(v.registration_number||v.name||"Vehicle")+(vBal>0.01?" — Due: Rs. "+vBal.toLocaleString(undefined,{maximumFractionDigits:0}):" — Settled (Rs. 0)");
+      opt.textContent=label;
+      if(vBal<=0.01) opt.disabled=true;
+      sel.appendChild(opt);
+    });
+  }
   var amount=document.getElementById("transportPayAmount");
+  var payFull=document.getElementById("transportPayFull");
   amount.value="";
   amount.max=balance.toFixed(2);
+  amount.setCustomValidity("");
+  if(payFull) payFull.checked=false;
   var warning=document.getElementById("transportPayWarning");
   warning.style.display="none";
+  function applyFull(){
+    if(!payFull || !payFull.checked) return;
+    var opt=sel && sel.options[sel.selectedIndex];
+    var targetBal=opt && opt.value ? (parseFloat(opt.getAttribute("data-balance")||0)||0) : balance;
+    amount.value=targetBal>0?targetBal.toFixed(2):"";
+    amount.dispatchEvent(new Event("input"));
+  }
+  if(payFull) payFull.onchange=applyFull;
+  if(sel) sel.onchange=applyFull;
   amount.oninput=function(){
     var value=parseFloat(amount.value||0)||0;
     if(value>balance){
@@ -626,6 +655,7 @@ function openTransportPay(data){
         echo '<dialog class="modal" id="transportPayModal"><div class="modal-head"><h2 id="transportPayTitle">Pay Transporter</h2><button type="button" class="btn-icon" onclick="closeModal(this)">' . Layout::icon('x', 16) . '</button></div>';
         echo '<form method="post"><input type="hidden" name="csrf" value="' . h(csrfToken()) . '"><input type="hidden" name="action" value="pay_transporter"><input type="hidden" name="id" id="transportPayId">';
         echo '<div class="form-grid"><label>Vehicle<select name="vehicle_id" id="transportPayVehicle" required><option value="">Select Vehicle</option></select></label><label>Amount (Rs.)<input type="number" step="0.01" min="0.01" name="amount" id="transportPayAmount" required></label></div>';
+        echo '<label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-weight:600;margin-top:-4px"><input type="checkbox" id="transportPayFull" style="width:auto;margin:0"> Pay in Full</label>';
         echo '<div id="transportPayWarning" style="display:none;color:#b91c1c;font-size:13px"></div>';
         echo '<div class="form-grid"><label>Date<input type="date" name="payment_date" value="' . h(date('Y-m-d')) . '" required></label><label>Note<input type="text" name="note" value="Transport rent payment"></label></div>';
         echo '<div class="form-actions"><button type="button" class="btn-muted" onclick="closeModal(this)">Cancel</button><button type="submit" class="btn-primary">Record Payment</button></div></form></dialog>';
@@ -656,15 +686,30 @@ function openTransportPay(data) {
   var vehicleSelect = document.getElementById("transportPayVehicle");
   vehicleSelect.innerHTML = "<option value=\"\">Select Vehicle</option>";
   (data.vehicles || []).forEach(function(vehicle) {
+    var vBal = parseFloat(vehicle.balance || 0) || 0;
     var option = document.createElement("option");
     option.value = vehicle.id || "";
-    option.textContent = (vehicle.registration_number || vehicle.name || "Vehicle");
+    option.setAttribute("data-balance", String(vBal));
+    option.textContent = (vehicle.registration_number || vehicle.name || "Vehicle") + (vBal > 0.01 ? " — Due: Rs. " + vBal.toLocaleString(undefined, {maximumFractionDigits: 0}) : " — Settled (Rs. 0)");
+    if (vBal <= 0.01) option.disabled = true;
     vehicleSelect.appendChild(option);
   });
   var amount = document.getElementById("transportPayAmount");
+  var payFull = document.getElementById("transportPayFull");
   amount.value = "";
   amount.max = balance.toFixed(2);
+  amount.setCustomValidity("");
+  if (payFull) payFull.checked = false;
   document.getElementById("transportPayWarning").style.display = "none";
+  function applyFull() {
+    if (!payFull || !payFull.checked) return;
+    var opt = vehicleSelect.options[vehicleSelect.selectedIndex];
+    var targetBal = opt && opt.value ? (parseFloat(opt.getAttribute("data-balance") || 0) || 0) : balance;
+    amount.value = targetBal > 0 ? targetBal.toFixed(2) : "";
+    amount.dispatchEvent(new Event("input"));
+  }
+  if (payFull) payFull.onchange = applyFull;
+  vehicleSelect.onchange = applyFull;
   amount.oninput = function() {
     var warning = document.getElementById("transportPayWarning");
     var value = parseFloat(amount.value || 0) || 0;

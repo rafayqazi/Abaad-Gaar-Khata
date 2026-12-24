@@ -64,9 +64,9 @@ function handleFinanceRoutes(string $route): bool
         echo Layout::periodBar('/receivable-payable', $range);
 
         echo '<div class="kpi-grid">';
-        echo '<div class="kpi-card"><div><span>Receivable</span><strong>' . h(money($totRec)) . '</strong><small>' . count($receivables) . ' customers</small></div><div class="kpi-icon">' . Layout::icon('arrow-down-left', 20) . '</div></div>';
-        echo '<div class="kpi-card"><div><span>Payable</span><strong>' . h(money($totPay)) . '</strong><small>' . (count($payables) + count($vehPayables)) . ' suppliers &amp; vehicles</small></div><div class="kpi-icon gold">' . Layout::icon('arrow-up-right', 20) . '</div></div>';
-        echo '<div class="kpi-card"><div><span>Net Position</span><strong>' . h(money($totRec - $totPay)) . '</strong><small>Receivable - Payable</small></div><div class="kpi-icon">' . Layout::icon('arrow-left-right', 20) . '</div></div>';
+        echo '<a class="kpi-card clickable" href="customers"><div><span>Receivable</span><strong>' . h(money($totRec)) . '</strong><small>' . count($receivables) . ' customers</small></div><div class="kpi-icon">' . Layout::icon('arrow-down-left', 20) . '</div></a>';
+        echo '<a class="kpi-card clickable" href="suppliers"><div><span>Payable</span><strong>' . h(money($totPay)) . '</strong><small>' . (count($payables) + count($vehPayables)) . ' suppliers &amp; vehicles</small></div><div class="kpi-icon gold">' . Layout::icon('arrow-up-right', 20) . '</div></a>';
+        echo '<a class="kpi-card clickable" href="reports?tab=recpay"><div><span>Net Position</span><strong>' . h(money($totRec - $totPay)) . '</strong><small>Receivable - Payable</small></div><div class="kpi-icon">' . Layout::icon('arrow-left-right', 20) . '</div></a>';
         echo '</div>';
 
         echo '<div class="card-grid">';
@@ -77,7 +77,7 @@ function handleFinanceRoutes(string $route): bool
             echo '<div class="table-wrap"><table><thead><tr><th>Customer</th><th>Total Sales</th><th>Paid</th><th>Balance</th><th>Action</th></tr></thead><tbody>';
             foreach ($receivables as $id => $s) {
                 echo '<tr><td><strong>' . h($s['customer']['name']) . '</strong></td><td>' . h(money($s['sales_total'])) . '</td><td>' . h(money($s['paid_total'])) . '</td><td><strong>' . h(money($s['balance'])) . '</strong></td>';
-                echo '<td><button type="button" class="btn-muted" onclick="openSettle(\'customer\',\'' . h($id) . '\',\'' . h($s['customer']['name']) . '\')">Receive</button></td></tr>';
+                echo '<td><button type="button" class="btn-muted" onclick="openSettle(\'customer\',\'' . h($id) . '\',\'' . h($s['customer']['name']) . '\',' . (float)$s['balance'] . ')">Receive</button></td></tr>';
             }
             echo '</tbody></table></div>';
         }
@@ -90,7 +90,7 @@ function handleFinanceRoutes(string $route): bool
             echo '<div class="table-wrap"><table><thead><tr><th>Farmer / Supplier</th><th>Purchased</th><th>Paid</th><th>Balance</th><th>Action</th></tr></thead><tbody>';
             foreach ($payables as $id => $s) {
                 echo '<tr><td><strong>' . h($s['supplier']['name']) . '</strong></td><td>' . h(money($s['purchase_total'])) . '</td><td>' . h(money($s['paid_total'])) . '</td><td><strong>' . h(money($s['balance'])) . '</strong></td>';
-                echo '<td><button type="button" class="btn-muted" onclick="openSettle(\'supplier\',\'' . h($id) . '\',\'' . h($s['supplier']['name']) . '\')">Pay</button></td></tr>';
+                echo '<td><button type="button" class="btn-muted" onclick="openSettle(\'supplier\',\'' . h($id) . '\',\'' . h($s['supplier']['name']) . '\',' . (float)$s['balance'] . ')">Pay</button></td></tr>';
             }
             echo '</tbody></table></div>';
         }
@@ -103,7 +103,7 @@ function handleFinanceRoutes(string $route): bool
             echo '<div class="table-wrap"><table><thead><tr><th>Transporter</th><th>Vehicles / Trips</th><th>Rent Earned</th><th>Paid</th><th>Balance</th><th>Action</th></tr></thead><tbody>';
             foreach ($vehPayables as $id => $v) {
                 echo '<tr><td><strong>' . h($v['transporter']['name']) . '</strong></td><td>' . $v['vehicle_count'] . ' / ' . $v['trips'] . '</td><td>' . h(money($v['rent_total'])) . '</td><td>' . h(money($v['paid_total'])) . '</td><td><strong>' . h(money($v['balance'])) . '</strong></td>';
-                echo '<td><button type="button" class="btn-muted" onclick="openSettle(\'transporter\',\'' . h($id) . '\',\'' . h($v['transporter']['name']) . '\')">Pay</button></td></tr>';
+                echo '<td><button type="button" class="btn-muted" onclick="openSettle(\'transporter\',\'' . h($id) . '\',\'' . h($v['transporter']['name']) . '\',' . (float)$v['balance'] . ')">Pay</button></td></tr>';
             }
             echo '</tbody></table></div>';
         }
@@ -111,11 +111,28 @@ function handleFinanceRoutes(string $route): bool
 
         echo '<dialog class="modal" id="settleModal"><div class="modal-head"><h2 id="settleTitle">Record Payment</h2><button type="button" class="btn-icon" onclick="closeModal(this)">' . Layout::icon('x', 16) . '</button></div>';
         echo '<form method="post"><input type="hidden" name="csrf" value="' . h(csrfToken()) . '"><input type="hidden" name="party_type" id="settleType"><input type="hidden" name="party_id" id="settleId">';
-        echo '<label>Amount (Rs.)<input type="number" step="0.01" name="amount" required></label>';
+        echo '<label>Amount (Rs.)<input type="number" step="0.01" min="0.01" name="amount" id="settleAmount" required></label>';
+        echo '<label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-weight:600;margin-top:-4px"><input type="checkbox" id="settlePayFull" style="width:auto;margin:0"> Pay / Receive in Full</label>';
         echo '<label>Date<input type="date" name="payment_date" value="' . h(date('Y-m-d')) . '" required></label>';
         echo '<label>Note<input type="text" name="note" value="Ledger settlement"></label>';
         echo '<div class="form-actions"><button type="button" class="btn-muted" onclick="closeModal(this)">Cancel</button><button type="submit" class="btn-primary">Save Payment</button></div></form></dialog>';
-        echo '<script>function openSettle(t,id,name){document.getElementById("settleType").value=t;document.getElementById("settleId").value=id;document.getElementById("settleTitle").textContent=(t==="customer"?"Receive from ":"Pay to ")+name;openModal("settleModal");}</script>';
+        echo '<script>
+var _settleBalance=0;
+function openSettle(t,id,name,bal){
+  _settleBalance=Math.abs(parseFloat(bal||0)||0);
+  document.getElementById("settleType").value=t;
+  document.getElementById("settleId").value=id;
+  document.getElementById("settleTitle").textContent=(t==="customer"?"Receive from ":"Pay to ")+name+(_settleBalance>0?" — Due: Rs. "+_settleBalance.toLocaleString(undefined,{maximumFractionDigits:0}):"");
+  var amt=document.getElementById("settleAmount");
+  var chk=document.getElementById("settlePayFull");
+  amt.value="";
+  if(chk){
+    chk.checked=false;
+    chk.onchange=function(){ amt.value=chk.checked && _settleBalance>0 ? _settleBalance.toFixed(2) : ""; };
+  }
+  openModal("settleModal");
+}
+</script>';
         Layout::end();
         return true;
     }
@@ -282,11 +299,11 @@ function openBankEdit(r){document.getElementById("bankModalTitle").textContent="
         echo Layout::periodBar('/cash-flow', $range);
 
         echo '<div class="kpi-grid">';
-        echo '<div class="kpi-card"><div><span>Cash in Hand</span><strong>' . h(money($summary['cash_in_hand'])) . '</strong></div><div class="kpi-icon">' . Layout::icon('wallet', 20) . '</div></div>';
-        echo '<div class="kpi-card"><div><span>Cash in Bank</span><strong>' . h(money($summary['cash_in_bank'])) . '</strong></div><div class="kpi-icon">' . Layout::icon('building2', 20) . '</div></div>';
-        echo '<div class="kpi-card"><div><span>Total Cash In</span><strong>' . h(money($summary['total_cash_in'])) . '</strong></div><div class="kpi-icon">' . Layout::icon('arrow-down-left', 20) . '</div></div>';
-        echo '<div class="kpi-card"><div><span>Total Cash Out</span><strong>' . h(money($summary['total_cash_out'])) . '</strong></div><div class="kpi-icon red">' . Layout::icon('arrow-up-right', 20) . '</div></div>';
-        echo '<div class="kpi-card"><div><span>Net Cash</span><strong>' . h(money($summary['net_cash'])) . '</strong></div><div class="kpi-icon gold">' . Layout::icon('trending-up', 20) . '</div></div>';
+        echo '<a class="kpi-card clickable" href="cash-flow"><div><span>Cash in Hand</span><strong>' . h(money($summary['cash_in_hand'])) . '</strong></div><div class="kpi-icon">' . Layout::icon('wallet', 20) . '</div></a>';
+        echo '<a class="kpi-card clickable" href="bank-accounts"><div><span>Cash in Bank</span><strong>' . h(money($summary['cash_in_bank'])) . '</strong></div><div class="kpi-icon">' . Layout::icon('building2', 20) . '</div></a>';
+        echo '<a class="kpi-card clickable" href="reports?tab=cashflow"><div><span>Total Cash In</span><strong>' . h(money($summary['total_cash_in'])) . '</strong></div><div class="kpi-icon">' . Layout::icon('arrow-down-left', 20) . '</div></a>';
+        echo '<a class="kpi-card clickable" href="expenses"><div><span>Total Cash Out</span><strong>' . h(money($summary['total_cash_out'])) . '</strong></div><div class="kpi-icon red">' . Layout::icon('arrow-up-right', 20) . '</div></a>';
+        echo '<a class="kpi-card clickable" href="reports?tab=cashflow"><div><span>Net Cash</span><strong>' . h(money($summary['net_cash'])) . '</strong></div><div class="kpi-icon gold">' . Layout::icon('trending-up', 20) . '</div></a>';
         echo '</div>';
 
         if (empty($summary['transactions'])) {

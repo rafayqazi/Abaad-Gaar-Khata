@@ -184,6 +184,13 @@ final class Services
             $tid = (string)$t['id'];
             $vList = $transporterVehicles[$tid] ?? [];
             $vIds = array_map(fn($v) => (string)$v['id'], $vList);
+            $vRent = [];
+            $vPaid = [];
+            $gpVehMap = [];
+            foreach ($vIds as $vid) {
+                $vRent[$vid] = 0.0;
+                $vPaid[$vid] = 0.0;
+            }
             $trips = 0;
             $totalKg = 0.0;
             $rentTotal = 0.0;
@@ -195,7 +202,11 @@ final class Services
                 if ($pTid === $tid || ($pTid === '' && $pVid !== '' && in_array($pVid, $vIds, true))) {
                     $trips++;
                     $totalKg += (float)($p['gross_kg'] ?? 0);
-                    $rentTotal += (float)($p['transport_rent'] ?? 0);
+                    $rAmt = (float)($p['transport_rent'] ?? 0);
+                    $rentTotal += $rAmt;
+                    if ($pVid !== '' && isset($vRent[$pVid])) {
+                        $vRent[$pVid] += $rAmt;
+                    }
                 }
             }
             foreach ($ganaPurchases as $gp) {
@@ -204,18 +215,43 @@ final class Services
                 if ($gpTid === $tid || ($gpTid === '' && $gpVid !== '' && in_array($gpVid, $vIds, true))) {
                     $trips++;
                     $totalKg += (float)($gp['total_gross_kg'] ?? 0);
-                    $rentTotal += (float)($gp['transport_rent'] ?? 0);
+                    $rAmt = (float)($gp['transport_rent'] ?? 0);
+                    $rentTotal += $rAmt;
+                    $gpVehMap[(string)$gp['id']] = $gpVid;
+                    if ($gpVid !== '' && isset($vRent[$gpVid])) {
+                        $vRent[$gpVid] += $rAmt;
+                    }
                 }
             }
             foreach ($payments as $pay) {
                 $pt = $pay['party_type'] ?? '';
                 $pid = (string)($pay['party_id'] ?? '');
+                $amt = (float)($pay['amount'] ?? 0);
                 if ($pt === 'transporter' && $pid === $tid) {
-                    $paidTotal += (float)($pay['amount'] ?? 0);
+                    $paidTotal += $amt;
+                    if (($pay['reference_type'] ?? '') === 'gana_purchase') {
+                        $gpVid = $gpVehMap[(string)($pay['reference_id'] ?? '')] ?? '';
+                        if ($gpVid !== '' && isset($vPaid[$gpVid])) {
+                            $vPaid[$gpVid] += $amt;
+                        }
+                    }
                 } elseif ($pt === 'vehicle' && in_array($pid, $vIds, true)) {
-                    $paidTotal += (float)($pay['amount'] ?? 0);
+                    $paidTotal += $amt;
+                    if (isset($vPaid[$pid])) {
+                        $vPaid[$pid] += $amt;
+                    }
                 }
             }
+
+            foreach ($vList as &$vItem) {
+                $vid = (string)$vItem['id'];
+                $vr = round($vRent[$vid] ?? 0.0, 2);
+                $vp = round($vPaid[$vid] ?? 0.0, 2);
+                $vItem['rent_total'] = $vr;
+                $vItem['paid_total'] = $vp;
+                $vItem['balance'] = max(0.0, round($vr - $vp, 2));
+            }
+            unset($vItem);
 
             $stats[$tid] = [
                 'transporter' => $t,
