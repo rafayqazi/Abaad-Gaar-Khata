@@ -217,6 +217,47 @@ function handleEntityRoute(string $route): bool
                 setFlash('Ledger payment deleted.');
             }
             redirect($slug . '?view=' . $ledgerId);
+        } elseif ($action === 'pay_supplier') {
+            $supplierId = trim((string)($_POST['supplier_id'] ?? ''));
+            $amount = max(0.0, (float)($_POST['amount'] ?? 0));
+            $date = trim((string)($_POST['payment_date'] ?? date('Y-m-d')));
+            $note = trim((string)($_POST['note'] ?? 'Supplier payment'));
+            if ($supplierId !== '' && $amount > 0) {
+                $supplier = CsvStore::find('suppliers', $supplierId);
+                $stats = Services::getAllSupplierStats();
+                $balance = max(0.0, (float)($stats[$supplierId]['balance'] ?? 0));
+                if ($amount > $balance + 0.009) {
+                    setFlash('Payment cannot exceed supplier payable balance of Rs. ' . number_format($balance, 2) . '.', 'error');
+                    redirect($slug . '?view=' . $supplierId);
+                }
+                $payment = CsvStore::insert('payments', [
+                    'party_type' => 'supplier',
+                    'party_id' => $supplierId,
+                    'direction' => 'out',
+                    'amount' => (string)$amount,
+                    'payment_date' => $date,
+                    'reference_type' => 'settlement',
+                    'reference_id' => '',
+                    'account_type' => 'cash',
+                    'bank_account_id' => '',
+                    'note' => $note,
+                ]);
+                CsvStore::insert('cash_transactions', [
+                    'date' => $date,
+                    'type' => 'out',
+                    'amount' => (string)$amount,
+                    'account_type' => 'cash',
+                    'bank_account_id' => '',
+                    'category' => 'Supplier Payment',
+                    'party_name' => $supplier['name'] ?? '',
+                    'reference_type' => 'settlement',
+                    'reference_id' => (string)$payment['id'],
+                    'description' => $note,
+                    'created_by' => currentUser()['name'] ?? 'Admin',
+                ]);
+                setFlash('Supplier payment recorded.');
+            }
+            redirect($slug . '?view=' . $supplierId);
         } elseif ($action === 'pay_transporter' || $action === 'pay_vehicle') {
             $tid = trim((string)($_POST['id'] ?? ''));
             $vid = trim((string)($_POST['vehicle_id'] ?? ''));
@@ -354,6 +395,19 @@ function handleEntityRoute(string $route): bool
                     'vehicles' => $ledgerTransportStats['vehicles'] ?? [],
                 ], JSON_UNESCAPED_UNICODE));
                 $ledgerActions = '<a href="' . h($slug) . '" class="btn-muted">← Back</a><button type="button" class="btn-primary" onclick=\'openTransportPay(' . $ledgerPayJson . ')\'>' . Layout::icon('wallet', 16) . ' Payment</button><button type="button" class="btn-muted" onclick="window.print()">' . Layout::icon('printer', 16) . ' Print Ledger</button>';
+            }
+            if ($table === 'suppliers') {
+                $ledgerSupplierStats = Services::getAllSupplierStats()[$viewId] ?? ['balance' => 0];
+                $ledgerSupplierPayJson = h(json_encode([
+                    'id' => $viewId,
+                    'name' => $viewRec['name'] ?? 'Supplier',
+                    'balance' => (float)($ledgerSupplierStats['balance'] ?? 0),
+                ], JSON_UNESCAPED_UNICODE));
+                $ledgerActions = '<a href="' . h($slug) . '" class="btn-muted">← Back</a>';
+                if ((float)($ledgerSupplierStats['balance'] ?? 0) > 0.009) {
+                    $ledgerActions .= '<button type="button" class="btn-primary" onclick=\'openSupplierPay(' . $ledgerSupplierPayJson . ')\'>' . Layout::icon('wallet', 16) . ' Make Payment</button>';
+                }
+                $ledgerActions .= '<button type="button" class="btn-muted" onclick="window.print()">' . Layout::icon('printer', 16) . ' Print Ledger</button>';
             }
             echo Layout::pageHeader(
                 $viewRec['name'] . ' — Ledger',
@@ -645,6 +699,17 @@ function openTransportPay(data){
             $jsonRow = h(json_encode($r, JSON_UNESCAPED_UNICODE));
             echo '<div class="entity-actions">';
             echo '<a href="' . h($slug) . '?view=' . h($id) . '" class="btn-icon" title="View Ledger">' . Layout::icon('eye', 15) . '</a>';
+            if ($table === 'suppliers') {
+                $supplierBalance = max(0.0, (float)($supplierStats[$id]['balance'] ?? 0));
+                $supplierPayJson = h(json_encode([
+                    'id' => $id,
+                    'name' => $name,
+                    'balance' => $supplierBalance,
+                ], JSON_UNESCAPED_UNICODE));
+                if ($supplierBalance > 0.009) {
+                    echo '<button type="button" class="btn-muted" style="padding:5px 10px;font-size:12px" onclick=\'openSupplierPay(' . $supplierPayJson . ')\'>' . Layout::icon('wallet', 14) . ' Make Payment</button>';
+                }
+            }
             if ($table === 'transporters') {
                 $payJson = h(json_encode([
                     'id' => $id,
@@ -673,6 +738,16 @@ function openTransportPay(data){
     }
     echo '</div><div class="form-actions"><button type="button" class="btn-muted" onclick="closeModal(this)">Cancel</button><button type="submit" class="btn-primary">Save</button></div></form></dialog>';
 
+    if ($table === 'suppliers') {
+        echo '<dialog class="modal" id="supplierPayModal"><div class="modal-head"><h2 id="supplierPayTitle">Make Supplier Payment</h2><button type="button" class="btn-icon" onclick="closeModal(this)">' . Layout::icon('x', 16) . '</button></div>';
+        echo '<form method="post"><input type="hidden" name="csrf" value="' . h(csrfToken()) . '"><input type="hidden" name="action" value="pay_supplier"><input type="hidden" name="supplier_id" id="supplierPayId">';
+        echo '<div class="form-grid"><label>Amount (Rs.)<input type="number" step="0.01" min="0.01" name="amount" id="supplierPayAmount" required></label><label>Date<input type="date" name="payment_date" value="' . h(date('Y-m-d')) . '" required></label></div>';
+        echo '<label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-weight:600;margin-top:-4px"><input type="checkbox" id="supplierPayFull" style="width:auto;margin:0"> Pay in Full</label>';
+        echo '<div id="supplierPayWarning" style="display:none;color:#b91c1c;font-size:13px"></div>';
+        echo '<label>Note<input type="text" name="note" value="Supplier payment"></label>';
+        echo '<div class="form-actions"><button type="button" class="btn-muted" onclick="closeModal(this)">Cancel</button><button type="submit" class="btn-primary">Record Payment</button></div></form></dialog>';
+    }
+
     if ($table === 'transporters') {
         echo '<dialog class="modal" id="transportPayModal"><div class="modal-head"><h2 id="transportPayTitle">Pay Transporter</h2><button type="button" class="btn-icon" onclick="closeModal(this)">' . Layout::icon('x', 16) . '</button></div>';
         echo '<form method="post"><input type="hidden" name="csrf" value="' . h(csrfToken()) . '"><input type="hidden" name="action" value="pay_transporter"><input type="hidden" name="id" id="transportPayId">';
@@ -700,6 +775,35 @@ function openEntityEdit(row) {
     if (el) el.value = row[k] || "";
   });
   openModal("entityModal");
+}
+function openSupplierPay(data) {
+  var balance = parseFloat(data.balance || 0) || 0;
+  document.getElementById("supplierPayId").value = data.id || "";
+  document.getElementById("supplierPayTitle").textContent = "Make Payment to " + (data.name || "Supplier") + " — Balance Rs. " + balance.toLocaleString(undefined,{maximumFractionDigits:2});
+  var amount = document.getElementById("supplierPayAmount");
+  var payFull = document.getElementById("supplierPayFull");
+  var warning = document.getElementById("supplierPayWarning");
+  amount.value = "";
+  amount.max = balance.toFixed(2);
+  amount.setCustomValidity("");
+  payFull.checked = false;
+  warning.style.display = "none";
+  payFull.onchange = function() {
+    amount.value = payFull.checked && balance > 0 ? balance.toFixed(2) : "";
+    amount.dispatchEvent(new Event("input"));
+  };
+  amount.oninput = function() {
+    var value = parseFloat(amount.value || 0) || 0;
+    if (value > balance) {
+      amount.setCustomValidity("Payment cannot exceed payable balance of Rs. " + balance.toLocaleString(undefined,{maximumFractionDigits:2}));
+      warning.textContent = "Warning: amount exceeds payable balance by Rs. " + (value - balance).toLocaleString(undefined,{maximumFractionDigits:2});
+      warning.style.display = "block";
+    } else {
+      amount.setCustomValidity("");
+      warning.style.display = "none";
+    }
+  };
+  openModal("supplierPayModal");
 }
 function openTransportPay(data) {
   var balance = parseFloat(data.balance || 0) || 0;

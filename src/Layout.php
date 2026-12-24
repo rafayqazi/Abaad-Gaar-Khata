@@ -65,7 +65,6 @@ final class Layout
             ],
             'Finance' => [
                 ['/receivable-payable', 'Receivable & Payable', 'arrow-left-right'],
-                ['/bank-accounts', 'Bank Accounts', 'building2'],
                 ['/expenses', 'Expenses', 'receipt'],
                 ['/reports', 'Reports', 'file-text'],
             ],

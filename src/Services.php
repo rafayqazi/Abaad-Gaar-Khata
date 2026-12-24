@@ -447,7 +447,9 @@ final class Services
                     'amount' => (string)$amount,
                     'account_type' => (string)($payment['account_type'] ?? 'cash'),
                     'bank_account_id' => (string)($payment['bank_account_id'] ?? ''),
-                    'category' => $partyType === 'customer' ? 'Customer Receipt' : 'Ledger Payment',
+                    'category' => $partyType === 'customer'
+                        ? 'Customer Receipt'
+                        : ($partyType === 'supplier' ? 'Supplier Payment' : 'Ledger Payment'),
                     'party_name' => $partyName,
                     'reference_type' => 'settlement',
                     'reference_id' => (string)$payment['id'],
@@ -463,6 +465,31 @@ final class Services
         $purchases = CsvStore::read('gana_purchases');
         $payments = CsvStore::read('payments');
         $vehicles = self::indexBy(CsvStore::read('vehicles'));
+
+        $purchaseById = self::indexBy($purchases);
+        $deduplicatedPayments = [];
+        $advanceKeptByPurchase = [];
+        foreach ($payments as $pay) {
+            $referenceType = (string)($pay['reference_type'] ?? '');
+            $purchaseId = (string)($pay['reference_id'] ?? '');
+            if ($referenceType === 'gana_purchase') {
+                $purchase = $purchaseById[$purchaseId] ?? null;
+                $paidOnPurchase = $purchase ? (float)($purchase['transport_rent_paid'] ?? 0) : 0.0;
+                if (!$purchase || $paidOnPurchase <= 0.009) {
+                    continue;
+                }
+                if (isset($advanceKeptByPurchase[$purchaseId])) {
+                    continue;
+                }
+                $pay['amount'] = (string)$paidOnPurchase;
+                $advanceKeptByPurchase[$purchaseId] = true;
+            }
+            $deduplicatedPayments[] = $pay;
+        }
+        if (count($deduplicatedPayments) !== count($payments)) {
+            CsvStore::write('payments', $deduplicatedPayments);
+            $payments = $deduplicatedPayments;
+        }
 
         $validTransportPayments = [];
         $validGanaAdvancePayments = [];

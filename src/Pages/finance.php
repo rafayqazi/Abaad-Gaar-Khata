@@ -3,6 +3,10 @@ declare(strict_types=1);
 
 function handleFinanceRoutes(string $route): bool
 {
+    if ($route === '/bank-accounts') {
+        redirect('cash-flow');
+        return true;
+    }
     if ($route === '/cash-flow') {
         return false;
     }
@@ -353,8 +357,8 @@ function openBankEdit(r){document.getElementById("bankModalTitle").textContent="
                     'date' => trim((string)($_POST['date'] ?? date('Y-m-d'))),
                     'type' => ($_POST['type'] ?? 'in') === 'out' ? 'out' : 'in',
                     'amount' => (string)(float)($_POST['amount'] ?? 0),
-                    'account_type' => ($_POST['account_type'] ?? 'cash') === 'bank' ? 'bank' : 'cash',
-                    'bank_account_id' => trim((string)($_POST['bank_account_id'] ?? '')),
+                    'account_type' => 'cash',
+                    'bank_account_id' => '',
                     'category' => trim((string)($_POST['source'] ?? 'Manual')),
                     'party_name' => trim((string)($_POST['party_name'] ?? '')),
                     'description' => trim((string)($_POST['notes'] ?? '')),
@@ -365,8 +369,8 @@ function openBankEdit(r){document.getElementById("bankModalTitle").textContent="
                     'date' => trim((string)($_POST['date'] ?? date('Y-m-d'))),
                     'type' => ($_POST['type'] ?? 'in') === 'out' ? 'out' : 'in',
                     'amount' => (string)(float)($_POST['amount'] ?? 0),
-                    'account_type' => ($_POST['account_type'] ?? 'cash') === 'bank' ? 'bank' : 'cash',
-                    'bank_account_id' => trim((string)($_POST['bank_account_id'] ?? '')),
+                    'account_type' => 'cash',
+                    'bank_account_id' => '',
                     'category' => trim((string)($_POST['source'] ?? 'Manual')),
                     'party_name' => trim((string)($_POST['party_name'] ?? '')),
                     'reference_type' => 'manual',
@@ -381,7 +385,6 @@ function openBankEdit(r){document.getElementById("bankModalTitle").textContent="
 
         $range = periodRange();
         $summary = Services::getCashFlowSummary($range);
-        $banks = CsvStore::read('bank_accounts');
 
         Layout::start('Cash Flow', '/cash-flow');
         echo Layout::pageHeader(
@@ -393,7 +396,6 @@ function openBankEdit(r){document.getElementById("bankModalTitle").textContent="
 
         echo '<div class="kpi-grid">';
         echo '<a class="kpi-card clickable" href="cash-flow"><div><span>Cash in Hand</span><strong>' . h(money($summary['cash_in_hand'])) . '</strong></div><div class="kpi-icon">' . Layout::icon('wallet', 20) . '</div></a>';
-        echo '<a class="kpi-card clickable" href="bank-accounts"><div><span>Cash in Bank</span><strong>' . h(money($summary['cash_in_bank'])) . '</strong></div><div class="kpi-icon">' . Layout::icon('building2', 20) . '</div></a>';
         echo '<a class="kpi-card clickable" href="reports?tab=cashflow"><div><span>Total Cash In</span><strong>' . h(money($summary['total_cash_in'])) . '</strong></div><div class="kpi-icon">' . Layout::icon('arrow-down-left', 20) . '</div></a>';
         echo '<a class="kpi-card clickable" href="expenses"><div><span>Total Cash Out</span><strong>' . h(money($summary['total_cash_out'])) . '</strong></div><div class="kpi-icon red">' . Layout::icon('arrow-up-right', 20) . '</div></a>';
         echo '<a class="kpi-card clickable" href="reports?tab=cashflow"><div><span>Net Cash</span><strong>' . h(money($summary['net_cash'])) . '</strong></div><div class="kpi-icon gold">' . Layout::icon('trending-up', 20) . '</div></a>';
@@ -402,10 +404,10 @@ function openBankEdit(r){document.getElementById("bankModalTitle").textContent="
         if (empty($summary['transactions'])) {
             echo '<div class="empty-state">No cash transactions found for this period.</div>';
         } else {
-            echo '<div class="table-wrap"><table><thead><tr><th>Date</th><th>Type</th><th>Account</th><th>Party</th><th>Source / Category</th><th>Amount</th><th>Notes</th><th>Action</th></tr></thead><tbody>';
+            echo '<div class="table-wrap"><table><thead><tr><th>Date</th><th>Type</th><th>Party</th><th>Source / Category</th><th>Amount</th><th>Notes</th><th>Action</th></tr></thead><tbody>';
             foreach ($summary['transactions'] as $tx) {
                 $isIn = ($tx['type'] ?? '') === 'in';
-                echo '<tr data-search-item><td>' . h($tx['date']) . '</td><td><span class="badge ' . ($isIn ? 'green' : 'red') . '">' . ($isIn ? 'Cash In' : 'Cash Out') . '</span></td><td>' . h(ucfirst($tx['account_type'] ?: 'cash')) . '</td><td>' . h($tx['party_name'] ?: '—') . '</td><td>' . h($tx['category']) . '</td><td><strong>' . h(money($tx['amount'])) . '</strong></td><td>' . h($tx['description']) . '</td>';
+                echo '<tr data-search-item><td>' . h($tx['date']) . '</td><td><span class="badge ' . ($isIn ? 'green' : 'red') . '">' . ($isIn ? 'Cash In' : 'Cash Out') . '</span></td><td>' . h($tx['party_name'] ?: '—') . '</td><td>' . h($tx['category']) . '</td><td><strong>' . h(money($tx['amount'])) . '</strong></td><td>' . h($tx['description']) . '</td>';
                 $txJson = h(json_encode($tx, JSON_UNESCAPED_UNICODE));
                 echo '<td style="display:flex;gap:6px"><button type="button" class="btn-icon" title="Edit" onclick=\'openCashEdit(' . $txJson . ')\'>' . Layout::icon('edit', 14) . '</button><form method="post" data-confirm="Delete this cash transaction?"><input type="hidden" name="csrf" value="' . h(csrfToken()) . '"><input type="hidden" name="action" value="delete"><input type="hidden" name="id" value="' . h($tx['id']) . '"><button class="btn-icon danger">' . Layout::icon('trash2', 14) . '</button></form></td></tr>';
             }
@@ -414,13 +416,11 @@ function openBankEdit(r){document.getElementById("bankModalTitle").textContent="
 
         echo '<dialog class="modal" id="cashModal"><div class="modal-head"><h2 id="cashModalTitle">Add Cash Transaction</h2><button type="button" class="btn-icon" onclick="closeModal(this)">' . Layout::icon('x', 16) . '</button></div>';
         echo '<form method="post" id="cashForm"><input type="hidden" name="csrf" value="' . h(csrfToken()) . '"><input type="hidden" name="action" id="cashAction" value="create"><input type="hidden" name="id" id="cashId" value="">';
-        echo '<div class="form-grid"><label>Type<select name="type" id="cf_type"><option value="in">Cash In</option><option value="out">Cash Out</option></select></label><label>Date<input type="date" name="date" id="cf_date" value="' . h(date('Y-m-d')) . '" required></label><label>Amount (Rs.)<input type="number" step="0.01" name="amount" id="cf_amount" required></label><label>Account<select name="account_type" id="cf_account_type"><option value="cash">Cash in Hand</option><option value="bank">Bank Account</option></select></label><label>Bank (if Bank)<select name="bank_account_id" id="cf_bank_account_id"><option value="">None</option>';
-        foreach ($banks as $b) echo '<option value="' . h($b['id']) . '">' . h($b['name']) . '</option>';
-        echo '</select></label><label>Party Name<input type="text" name="party_name" id="cf_party_name"></label><label>Source / Category<input type="text" name="source" id="cf_category" value="General"></label><label>Notes<input type="text" name="notes" id="cf_description"></label></div>';
+        echo '<div class="form-grid"><label>Type<select name="type" id="cf_type"><option value="in">Cash In</option><option value="out">Cash Out</option></select></label><label>Date<input type="date" name="date" id="cf_date" value="' . h(date('Y-m-d')) . '" required></label><label>Amount (Rs.)<input type="number" step="0.01" name="amount" id="cf_amount" required></label><label>Party Name<input type="text" name="party_name" id="cf_party_name"></label><label>Source / Category<input type="text" name="source" id="cf_category" value="General"></label><label>Notes<input type="text" name="notes" id="cf_description"></label></div>';
         echo '<div class="form-actions"><button type="button" class="btn-muted" onclick="closeModal(this)">Cancel</button><button type="submit" class="btn-primary">Save Transaction</button></div></form></dialog>';
         echo '<script>
 function openCashCreate(){document.getElementById("cashModalTitle").textContent="Add Cash Transaction";document.getElementById("cashAction").value="create";document.getElementById("cashId").value="";document.getElementById("cashForm").reset();openModal("cashModal");}
-function openCashEdit(r){document.getElementById("cashModalTitle").textContent="Edit Cash Transaction";document.getElementById("cashAction").value="update";document.getElementById("cashId").value=r.id||"";["type","date","amount","account_type","bank_account_id","party_name","category","description"].forEach(function(k){var el=document.getElementById("cf_"+k);if(el)el.value=r[k]||"";});openModal("cashModal");}
+function openCashEdit(r){document.getElementById("cashModalTitle").textContent="Edit Cash Transaction";document.getElementById("cashAction").value="update";document.getElementById("cashId").value=r.id||"";["type","date","amount","party_name","category","description"].forEach(function(k){var el=document.getElementById("cf_"+k);if(el)el.value=r[k]||"";});openModal("cashModal");}
 </script>';
         Layout::end();
         return true;
@@ -438,8 +438,8 @@ function openCashEdit(r){document.getElementById("cashModalTitle").textContent="
                     'date' => trim((string)($_POST['date'] ?? date('Y-m-d'))),
                     'category' => trim((string)($_POST['category'] ?? 'General')),
                     'amount' => (string)(float)($_POST['amount'] ?? 0),
-                    'payment_method' => ($_POST['payment_method'] ?? 'cash') === 'bank' ? 'bank' : 'cash',
-                    'bank_account_id' => trim((string)($_POST['bank_account_id'] ?? '')),
+                    'payment_method' => 'cash',
+                    'bank_account_id' => '',
                     'description' => trim((string)($_POST['description'] ?? '')),
                 ]);
                 setFlash('Expense updated.');
@@ -448,8 +448,8 @@ function openCashEdit(r){document.getElementById("cashModalTitle").textContent="
                     'date' => trim((string)($_POST['date'] ?? date('Y-m-d'))),
                     'category' => trim((string)($_POST['category'] ?? 'General')),
                     'amount' => (string)(float)($_POST['amount'] ?? 0),
-                    'payment_method' => ($_POST['payment_method'] ?? 'cash') === 'bank' ? 'bank' : 'cash',
-                    'bank_account_id' => trim((string)($_POST['bank_account_id'] ?? '')),
+                    'payment_method' => 'cash',
+                    'bank_account_id' => '',
                     'description' => trim((string)($_POST['description'] ?? '')),
                     'created_by' => currentUser()['name'] ?? 'Admin',
                 ]);
@@ -462,7 +462,6 @@ function openCashEdit(r){document.getElementById("cashModalTitle").textContent="
         $all = CsvStore::read('expenses');
         $list = array_values(array_filter($all, fn($r) => inDateRange((string)($r['date'] ?? ''), $range)));
         $totExp = array_sum(array_map(fn($r) => (float)($r['amount'] ?? 0), $list));
-        $banks = CsvStore::read('bank_accounts');
 
         Layout::start('Expenses', '/expenses');
         echo Layout::pageHeader(
@@ -491,13 +490,11 @@ function openCashEdit(r){document.getElementById("cashModalTitle").textContent="
 
         echo '<dialog class="modal" id="expModal"><div class="modal-head"><h2 id="expModalTitle">Add Expense</h2><button type="button" class="btn-icon" onclick="closeModal(this)">' . Layout::icon('x', 16) . '</button></div>';
         echo '<form method="post" id="expForm"><input type="hidden" name="csrf" value="' . h(csrfToken()) . '"><input type="hidden" name="action" id="expAction" value="create"><input type="hidden" name="id" id="expId" value="">';
-        echo '<div class="form-grid"><label>Date<input type="date" name="date" id="ex_date" value="' . h(date('Y-m-d')) . '" required></label><label>Category<input type="text" name="category" id="ex_category" placeholder="e.g. Electricity, Labor, Fuel" required></label><label>Amount (Rs.)<input type="number" step="0.01" name="amount" id="ex_amount" required></label><label>Payment Method<select name="payment_method" id="ex_payment_method"><option value="cash">Cash</option><option value="bank">Bank</option></select></label><label>Bank (if Bank)<select name="bank_account_id" id="ex_bank_account_id"><option value="">None</option>';
-        foreach ($banks as $b) echo '<option value="' . h($b['id']) . '">' . h($b['name']) . '</option>';
-        echo '</select></label><label>Description<input type="text" name="description" id="ex_description"></label></div>';
+        echo '<div class="form-grid"><label>Date<input type="date" name="date" id="ex_date" value="' . h(date('Y-m-d')) . '" required></label><label>Category<input type="text" name="category" id="ex_category" placeholder="e.g. Electricity, Labor, Fuel" required></label><label>Amount (Rs.)<input type="number" step="0.01" name="amount" id="ex_amount" required></label><label>Description<input type="text" name="description" id="ex_description"></label></div>';
         echo '<div class="form-actions"><button type="button" class="btn-muted" onclick="closeModal(this)">Cancel</button><button type="submit" class="btn-primary">Save Expense</button></div></form></dialog>';
         echo '<script>
 function openExpCreate(){document.getElementById("expModalTitle").textContent="Add Expense";document.getElementById("expAction").value="create";document.getElementById("expId").value="";document.getElementById("expForm").reset();openModal("expModal");}
-function openExpEdit(r){document.getElementById("expModalTitle").textContent="Edit Expense";document.getElementById("expAction").value="update";document.getElementById("expId").value=r.id||"";["date","category","amount","payment_method","bank_account_id","description"].forEach(function(k){var el=document.getElementById("ex_"+k);if(el)el.value=r[k]||"";});openModal("expModal");}
+function openExpEdit(r){document.getElementById("expModalTitle").textContent="Edit Expense";document.getElementById("expAction").value="update";document.getElementById("expId").value=r.id||"";["date","category","amount","description"].forEach(function(k){var el=document.getElementById("ex_"+k);if(el)el.value=r[k]||"";});openModal("expModal");}
 </script>';
         Layout::end();
         return true;
