@@ -7,6 +7,60 @@ function handleReportsRoute(string $route): bool
         return false;
     }
 
+    if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+        verifyCsrf();
+        $action = $_POST['action'] ?? '';
+        if ($action === 'pay_transport_vehicle') {
+            $transporterId = trim((string)($_POST['transporter_id'] ?? ''));
+            $vehicleId = trim((string)($_POST['vehicle_id'] ?? ''));
+            $amount = max(0.0, (float)($_POST['amount'] ?? 0));
+            $date = trim((string)($_POST['payment_date'] ?? date('Y-m-d')));
+            $note = trim((string)($_POST['note'] ?? 'Transport rent payment'));
+
+            $vehicleStats = Services::getAllVehicleStats();
+            $vehicle = CsvStore::find('vehicles', $vehicleId);
+            $vehicleBalance = max(0.0, (float)($vehicleStats[$vehicleId]['balance'] ?? 0));
+            if ($vehicleId === '' || $vehicle === null) {
+                setFlash('Vehicle not found.', 'error');
+            } elseif ($amount <= 0) {
+                setFlash('Enter a valid payment amount.', 'error');
+            } elseif ($amount > $vehicleBalance + 0.009) {
+                setFlash('Payment cannot exceed vehicle balance of Rs. ' . number_format($vehicleBalance, 2) . '.', 'error');
+            } else {
+                $transporter = CsvStore::find('transporters', $transporterId);
+                $partyName = (($transporter['name'] ?? 'Transporter') . ' - ' . (($vehicle['registration_number'] ?? '') ?: ($vehicle['name'] ?? 'Vehicle')));
+                CsvStore::insert('payments', [
+                    'party_type' => 'vehicle',
+                    'party_id' => $vehicleId,
+                    'direction' => 'out',
+                    'amount' => (string)$amount,
+                    'payment_date' => $date,
+                    'reference_type' => 'settlement',
+                    'reference_id' => '',
+                    'account_type' => 'cash',
+                    'bank_account_id' => '',
+                    'note' => $note,
+                ]);
+                CsvStore::insert('cash_transactions', [
+                    'date' => $date,
+                    'type' => 'out',
+                    'amount' => (string)$amount,
+                    'account_type' => 'cash',
+                    'bank_account_id' => '',
+                    'category' => 'Transporter Payment',
+                    'party_name' => $partyName,
+                    'reference_type' => 'transporter_payment',
+                    'reference_id' => $transporterId,
+                    'description' => $note,
+                    'created_by' => currentUser()['name'] ?? 'Admin',
+                ]);
+                Services::syncGanaTransportPaymentLinks();
+                setFlash('Vehicle payment recorded.');
+            }
+            redirect('reports?tab=recpay&period=' . rawurlencode((string)($_POST['period'] ?? 'all')));
+        }
+    }
+
     $range = periodRange();
     $tab = $_GET['tab'] ?? 'daily';
     $settings = appSettings();
@@ -15,6 +69,7 @@ function handleReportsRoute(string $route): bool
     $inv = Services::getInventorySummary('flour', $range);
     $custStats = Services::getAllCustomerStats();
     $supStats = Services::getAllSupplierStats();
+    $transporterStats = Services::getAllTransporterStats();
     $suppliers = Services::indexBy(CsvStore::read('suppliers'));
     $customers = Services::indexBy(CsvStore::read('customers'));
 
@@ -82,15 +137,19 @@ function handleReportsRoute(string $route): bool
     echo '</div></div>';
 
     if ($tab === 'daily') {
+        $periodQuery = 'period=' . rawurlencode($range['period']);
+        if ($range['period'] === 'custom') {
+            $periodQuery .= '&from=' . rawurlencode($range['from']) . '&to=' . rawurlencode($range['to']);
+        }
         echo '<div class="report-kpi-grid">';
-        echo '<div class="report-kpi"><div class="rk-head"><span>Revenue / Sales</span>' . Layout::icon('trending-up', 16) . '</div><strong>' . h(money($dash['sales_total'])) . '</strong></div>';
-        echo '<div class="report-kpi"><div class="rk-head"><span>Purchases</span>' . Layout::icon('shopping-cart', 16) . '</div><strong>' . h(money($dash['purchase_total'])) . '</strong></div>';
-        echo '<div class="report-kpi"><div class="rk-head"><span>Expenses</span>' . Layout::icon('receipt', 16) . '</div><strong>' . h(money($dash['expenses'])) . '</strong></div>';
-        echo '<div class="report-kpi accent-green"><div class="rk-head"><span>Net Profit</span>' . Layout::icon('dollar-sign', 16) . '</div><strong>' . h(money($dash['net_profit'])) . '</strong></div>';
-        echo '<div class="report-kpi accent-green"><div class="rk-head"><span>Cash In</span>' . Layout::icon('arrow-down-left', 16) . '</div><strong>' . h(money($cash['total_cash_in'])) . '</strong></div>';
-        echo '<div class="report-kpi accent-red"><div class="rk-head"><span>Cash Out</span>' . Layout::icon('arrow-up-right', 16) . '</div><strong>' . h(money($cash['total_cash_out'])) . '</strong></div>';
-        echo '<div class="report-kpi"><div class="rk-head"><span>Receivable</span>' . Layout::icon('users', 16) . '</div><strong>' . h(money($dash['receivable'])) . '</strong></div>';
-        echo '<div class="report-kpi accent-gold"><div class="rk-head"><span>Payable</span>' . Layout::icon('wallet', 16) . '</div><strong>' . h(money($dash['payable'])) . '</strong></div>';
+        echo '<a class="report-kpi report-kpi-link" href="reports?tab=sales&amp;' . h($periodQuery) . '" title="View sales details"><div class="rk-head"><span>Revenue / Sales</span>' . Layout::icon('trending-up', 16) . '</div><strong>' . h(money($dash['sales_total'])) . '</strong></a>';
+        echo '<a class="report-kpi report-kpi-link" href="reports?tab=purchases&amp;' . h($periodQuery) . '" title="View purchase details"><div class="rk-head"><span>Purchases</span>' . Layout::icon('shopping-cart', 16) . '</div><strong>' . h(money($dash['purchase_total'])) . '</strong></a>';
+        echo '<a class="report-kpi report-kpi-link" href="reports?tab=expenses&amp;' . h($periodQuery) . '" title="View expense details"><div class="rk-head"><span>Expenses</span>' . Layout::icon('receipt', 16) . '</div><strong>' . h(money($dash['expenses'])) . '</strong></a>';
+        echo '<a class="report-kpi report-kpi-link accent-green" href="reports?tab=daily&amp;' . h($periodQuery) . '" title="Sales - Purchases - Expenses"><div class="rk-head"><span>Net Profit</span>' . Layout::icon('dollar-sign', 16) . '</div><strong>' . h(money($dash['net_profit'])) . '</strong></a>';
+        echo '<a class="report-kpi report-kpi-link accent-green" href="reports?tab=cashflow&amp;' . h($periodQuery) . '" title="View cash inflow details"><div class="rk-head"><span>Cash In</span>' . Layout::icon('arrow-down-left', 16) . '</div><strong>' . h(money($cash['total_cash_in'])) . '</strong></a>';
+        echo '<a class="report-kpi report-kpi-link accent-red" href="reports?tab=cashflow&amp;' . h($periodQuery) . '" title="View cash outflow details"><div class="rk-head"><span>Cash Out</span>' . Layout::icon('arrow-up-right', 16) . '</div><strong>' . h(money($cash['total_cash_out'])) . '</strong></a>';
+        echo '<a class="report-kpi report-kpi-link" href="reports?tab=recpay&amp;' . h($periodQuery) . '" title="View customer receivable details"><div class="rk-head"><span>Receivable</span>' . Layout::icon('users', 16) . '</div><strong>' . h(money($dash['receivable'])) . '</strong></a>';
+        echo '<a class="report-kpi report-kpi-link accent-gold" href="reports?tab=recpay&amp;' . h($periodQuery) . '" title="View supplier and transporter payable details"><div class="rk-head"><span>Payable</span>' . Layout::icon('wallet', 16) . '</div><strong>' . h(money($dash['payable'])) . '</strong></a>';
         echo '</div>';
     } elseif ($tab === 'purchases') {
         echo '<div class="table-wrap"><table><thead><tr><th>Invoice</th><th>Farmer</th><th>Date</th><th>Net KG</th><th>Payable</th><th>Paid</th></tr></thead><tbody>';
@@ -124,6 +183,55 @@ function handleReportsRoute(string $route): bool
         echo '<h4>Payables (Farmers/Suppliers)</h4><div class="table-wrap"><table><thead><tr><th>Farmer</th><th>Total Purchased</th><th>Paid</th><th>Balance</th></tr></thead><tbody>';
         foreach ($supStats as $s) echo '<tr><td>' . h($s['supplier']['name']) . '</td><td>' . h(money($s['purchase_total'])) . '</td><td>' . h(money($s['paid_total'])) . '</td><td><strong>' . h(money($s['balance'])) . '</strong></td></tr>';
         echo '</tbody></table></div>';
+        echo '<h4 style="margin-top:16px">Payables (Transporters/Vehicles)</h4><div class="table-wrap"><table><thead><tr><th>Transporter</th><th>Vehicle</th><th>Rent Earned</th><th>Paid</th><th>Balance</th><th>Action</th></tr></thead><tbody>';
+        foreach ($transporterStats as $s) {
+            foreach (($s['vehicles'] ?? []) as $vehicle) {
+                $vehicleId = (string)($vehicle['id'] ?? '');
+                $rent = (float)($vehicle['rent_total'] ?? 0);
+                $paid = (float)($vehicle['paid_total'] ?? 0);
+                $balance = max(0.0, (float)($vehicle['balance'] ?? 0));
+                $name = trim((string)($vehicle['name'] ?? ''));
+                $number = trim((string)($vehicle['registration_number'] ?? ''));
+                $vehicleLabel = trim($name . ($number !== '' ? ' - ' . $number : ''));
+                echo '<tr><td>' . h($s['transporter']['name']) . '</td><td>' . h($vehicleLabel ?: '—') . '</td><td>' . h(money($rent)) . '</td><td>' . h(money($paid)) . '</td><td><strong>' . h(money($balance)) . '</strong></td>';
+                if ($balance > 0.009) {
+                    $payJson = h(json_encode([
+                        'transporter_id' => (string)$s['transporter']['id'],
+                        'vehicle_id' => $vehicleId,
+                        'vehicle_name' => $vehicleLabel,
+                        'balance' => $balance,
+                    ], JSON_UNESCAPED_UNICODE));
+                    echo '<td><button type="button" class="btn-muted" onclick=\'openReportTransportPay(' . $payJson . ')\'>' . Layout::icon('wallet', 14) . ' Pay</button></td>';
+                } else {
+                    echo '<td><span class="badge green">Settled</span></td>';
+                }
+                echo '</tr>';
+            }
+        }
+        echo '</tbody></table></div>';
+        echo '<dialog class="modal" id="reportTransportPayModal"><div class="modal-head"><h2 id="reportTransportPayTitle">Pay Transporter</h2><button type="button" class="btn-icon" onclick="closeModal(this)">' . Layout::icon('x', 16) . '</button></div>';
+        echo '<form method="post"><input type="hidden" name="csrf" value="' . h(csrfToken()) . '"><input type="hidden" name="action" value="pay_transport_vehicle"><input type="hidden" name="period" value="' . h($range['period']) . '"><input type="hidden" name="transporter_id" id="reportTransportPayTransporterId"><input type="hidden" name="vehicle_id" id="reportTransportPayVehicleId">';
+        echo '<div class="form-grid"><label>Amount (Rs.)<input type="number" step="0.01" min="0.01" name="amount" id="reportTransportPayAmount" required></label><label>Date<input type="date" name="payment_date" value="' . h(date('Y-m-d')) . '" required></label></div>';
+        echo '<label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-weight:600;margin-top:-4px"><input type="checkbox" id="reportTransportPayFull" style="width:auto;margin:0"> Pay in Full</label>';
+        echo '<label>Note<input type="text" name="note" value="Transport rent payment"></label>';
+        echo '<div class="form-actions"><button type="button" class="btn-muted" onclick="closeModal(this)">Cancel</button><button type="submit" class="btn-primary">Record Payment</button></div></form></dialog>';
+        echo '<script>
+function openReportTransportPay(data){
+  var balance=parseFloat(data.balance||0)||0;
+  document.getElementById("reportTransportPayTransporterId").value=data.transporter_id||"";
+  document.getElementById("reportTransportPayVehicleId").value=data.vehicle_id||"";
+  document.getElementById("reportTransportPayTitle").textContent="Pay "+(data.vehicle_name||"Vehicle")+" — Balance Rs. "+balance.toLocaleString(undefined,{maximumFractionDigits:2});
+  var amount=document.getElementById("reportTransportPayAmount");
+  var payFull=document.getElementById("reportTransportPayFull");
+  amount.value="";
+  amount.max=balance.toFixed(2);
+  amount.setCustomValidity("");
+  payFull.checked=false;
+  payFull.onchange=function(){amount.value=payFull.checked&&balance>0?balance.toFixed(2):"";};
+  amount.oninput=function(){var value=parseFloat(amount.value||0)||0;amount.setCustomValidity(value>balance?"Payment cannot exceed vehicle balance of Rs. "+balance.toLocaleString(undefined,{maximumFractionDigits:2}):"");};
+  openModal("reportTransportPayModal");
+}
+</script>';
     } elseif ($tab === 'cashflow') {
         echo '<div class="table-wrap"><table><thead><tr><th>Date</th><th>Type</th><th>Account</th><th>Party</th><th>Amount</th><th>Notes</th></tr></thead><tbody>';
         foreach ($cash['transactions'] as $tx) {

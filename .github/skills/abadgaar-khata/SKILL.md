@@ -31,8 +31,7 @@ For most changes, read only the files listed below; do not scan unrelated module
 | Shared calculations/stock/report helpers | `src/Services.php` |
 | Dashboard | `src/Pages/dashboard.php` |
 | Farmers/suppliers/customers/vehicles/employees/products | `src/Pages/entities.php` |
-| Purchases | `src/Pages/purchases.php` |
-| POS/flour sales | `src/Pages/pos_sales.php` |
+| Wheat/POS purchases and sales | `src/Services.php` |
 | Flour and inventory | `src/Pages/inventory.php` |
 | Gana purchase/sale/inventory | `src/Pages/gana.php` |
 | Finance | `src/Pages/finance.php` |
@@ -88,8 +87,8 @@ Important: route matching is based on `REQUEST_URI` after removing `SCRIPT_NAME`
 | `/gana-purchase` | `gana.php` | gana purchases |
 | `/gana-sale` | `gana.php` | gana sales |
 | `/receivable-payable` | `finance.php` | receivable/payable |
-| `/bank-accounts` | `finance.php` | bank accounts |
-| `/cash-flow` | `finance.php` | cash transactions |
+| `/bank-accounts` | `finance.php` | legacy route; redirects to `/cash-flow` |
+| `/cash-flow` | `finance.php` | cash-only transactions; bank account UI is removed |
 | `/expenses` | `finance.php` | expenses |
 | `/reports` | `reports.php` | reports |
 | `/recycle-bin` | `system.php` | soft-deleted record recovery |
@@ -119,7 +118,7 @@ Core schema groups:
 - Purchases: `purchase_invoices`, `purchase_items`.
 - Sales: `sales_invoices`, `sale_items`.
 - Gana: `gana_purchases`, `gana_purchase_suppliers`, `gana_sales`, `gana_sale_allocations`.
-- Finance: `cash_transactions`, `expenses`, `bank_accounts`, `payments`.
+- Finance: `cash_transactions`, `expenses`, `payments` (bank account storage may exist for legacy compatibility but has no active UI).
 - Inventory: `inventory_movements`.
 - System: `settings`, `deleted_records`.
 
@@ -148,7 +147,12 @@ When a new table is needed:
 - Flour purchases: gross weight feeds inventory and net payable/bill calculations use katoti/other deductions as implemented in `purchases.php`.
 - POS sales: quantity deductions and inventory movements must remain aligned.
 - Gana workflows: purchase, supplier allocation, paid/remaining balances, sale allocation, and inventory deductions must stay synchronized.
-- Financial records: party/payment/bank/cash references should use existing `party_type`, `reference_type`, `reference_id`, and `account_type` conventions.
+- Gana transport rent must be linked to the exact Gana purchase: `gana_purchases.transport_rent_paid`, `gana_mill_entries.transport_rent_paid_share`, and transporter/vehicle payments must agree.
+- Editing or deleting a Gana purchase must not create duplicate transport payments. Reuse existing payments for the same purchase and reconcile all linked mill/transport rows.
+- Supplier and transporter payments must update `payments`, `cash_transactions`, and the corresponding payable balances together.
+- Supplier pages and ledgers support payable settlement with `pay_supplier`; vehicles/transporter payments support payable settlement with `pay_transporter` or `pay_vehicle`.
+- A vehicle or transporter with an outstanding transport balance must not be deleted. Deletion is allowed only after the payable is settled.
+- Financial records: party/payment/cash references should use existing `party_type`, `reference_type`, `reference_id`, and `account_type` conventions.
 - Stock: use `Services::getProductStockKg()` and inventory movement helpers rather than independently summing unfiltered CSV rows.
 
 Do not change a financial or inventory formula merely to make a UI result look correct. Trace every dependent CSV and movement before changing the formula.

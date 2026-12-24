@@ -958,6 +958,15 @@ dialog.confirm-modal { width: min(410px, calc(100% - 28px)); padding: 26px; text
   border-top: 3px solid var(--primary);
   border-radius: 12px; padding: 15px 16px;
 }
+.report-kpi-link {
+  display: block; text-decoration: none; color: inherit;
+  cursor: pointer; transition: transform .15s ease, box-shadow .15s ease, border-color .15s ease;
+}
+.report-kpi-link:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 8px 18px rgba(15, 76, 62, .10);
+  border-color: var(--emerald);
+}
 .report-kpi.accent-green { border-top-color: var(--emerald); }
 .report-kpi.accent-gold { border-top-color: #D97706; }
 .report-kpi.accent-red { border-top-color: var(--danger); }
