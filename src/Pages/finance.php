@@ -253,10 +253,103 @@ function openBankEdit(r){document.getElementById("bankModalTitle").textContent="
             verifyCsrf();
             $action = $_POST['action'] ?? 'create';
             if ($action === 'delete') {
-                CsvStore::softDelete('cash_transactions', (string)($_POST['id'] ?? ''), '', currentUser()['name'] ?? 'Admin', 'Deleted cash transaction');
+                $cashId = (string)($_POST['id'] ?? '');
+                $tx = CsvStore::find('cash_transactions', $cashId);
+                if ($tx !== null) {
+                    $referenceType = (string)($tx['reference_type'] ?? '');
+                    $referenceId = (string)($tx['reference_id'] ?? '');
+                    $amount = (float)($tx['amount'] ?? 0);
+                    if ($referenceType === 'purchase') {
+                        $purchase = CsvStore::find('purchase_invoices', $referenceId);
+                        if ($purchase) {
+                            $paid = max(0.0, (float)$purchase['paid_amount'] - $amount);
+                            $net = (float)$purchase['net_payable'];
+                            $remaining = max(0.0, round($net - $paid, 2));
+                            CsvStore::update('purchase_invoices', $referenceId, [
+                                'paid_amount' => (string)$paid,
+                                'remaining_amount' => (string)$remaining,
+                                'status' => $remaining <= 0.01 ? 'Paid' : ($paid > 0 ? 'Partial' : 'Unpaid'),
+                            ]);
+                        }
+                    } elseif ($referenceType === 'sale') {
+                        $sale = CsvStore::find('sales_invoices', $referenceId);
+                        if ($sale) {
+                            $paid = max(0.0, (float)$sale['paid_amount'] - $amount);
+                            $net = (float)$sale['net_amount'];
+                            $remaining = max(0.0, round($net - $paid, 2));
+                            CsvStore::update('sales_invoices', $referenceId, [
+                                'paid_amount' => (string)$paid,
+                                'remaining_amount' => (string)$remaining,
+                                'status' => $remaining <= 0.01 ? 'Paid' : ($paid > 0 ? 'Partial' : 'Unpaid'),
+                            ]);
+                        }
+                    } elseif ($referenceType === 'gana_mill_entry') {
+                        $entry = CsvStore::find('gana_mill_entries', $referenceId);
+                        if ($entry) {
+                            $received = max(0.0, (float)$entry['received_amount'] - $amount);
+                            CsvStore::update('gana_mill_entries', $referenceId, [
+                                'received_amount' => (string)$received,
+                                'status' => $received > 0 ? 'Received' : 'Pending',
+                            ]);
+                        }
+                    } elseif ($referenceType === 'gana_sale') {
+                        $sale = CsvStore::find('gana_sales', $referenceId);
+                        if ($sale) {
+                            $paid = max(0.0, (float)$sale['paid_amount'] - $amount);
+                            $net = (float)$sale['total_amount'];
+                            $remaining = max(0.0, round($net - $paid, 2));
+                            CsvStore::update('gana_sales', $referenceId, [
+                                'paid_amount' => (string)$paid,
+                                'remaining_amount' => (string)$remaining,
+                                'status' => $remaining <= 0.01 ? 'Paid' : ($paid > 0 ? 'Partial' : 'Unpaid'),
+                            ]);
+                        }
+                    } elseif ($referenceType === 'settlement') {
+                        CsvStore::deleteWhere('payments', fn($p) => (string)$p['id'] === $referenceId);
+                    } elseif ($referenceType === 'gana_purchase') {
+                        if (($tx['category'] ?? '') === 'Vehicle / Transport Advance') {
+                            CsvStore::deleteWhere('payments', fn($p) =>
+                                ($p['reference_type'] ?? '') === 'gana_purchase'
+                                && (string)$p['reference_id'] === $referenceId
+                                && (float)$p['amount'] === $amount
+                            );
+                        } else {
+                            $purchase = CsvStore::find('gana_purchases', $referenceId);
+                            if ($purchase) {
+                                $paid = max(0.0, (float)$purchase['paid_amount'] - $amount);
+                                $rows = array_values(array_filter(CsvStore::read('gana_purchase_suppliers'), fn($r) => (string)$r['gana_purchase_id'] === $referenceId));
+                                $remainingToSubtract = $amount;
+                                foreach ($rows as $row) {
+                                    if ($remainingToSubtract <= 0.009) break;
+                                    $rowPaid = (float)$row['paid_amount'];
+                                    $subtract = min($rowPaid, $remainingToSubtract);
+                                    $newPaid = max(0.0, $rowPaid - $subtract);
+                                    $rowAmount = (float)$row['amount'];
+                                    CsvStore::update('gana_purchase_suppliers', (string)$row['id'], [
+                                        'paid_amount' => (string)$newPaid,
+                                        'remaining_amount' => (string)max(0.0, round($rowAmount - $newPaid, 2)),
+                                    ]);
+                                    $remainingToSubtract = round($remainingToSubtract - $subtract, 2);
+                                }
+                                CsvStore::update('gana_purchases', $referenceId, ['paid_amount' => (string)$paid]);
+                            }
+                        }
+                    }
+                    CsvStore::softDelete('cash_transactions', $cashId, '', currentUser()['name'] ?? 'Admin', 'Deleted linked cash transaction');
+                    Services::syncGanaTransportPaymentLinks();
+                } else {
+                    CsvStore::softDelete('cash_transactions', $cashId, '', currentUser()['name'] ?? 'Admin', 'Deleted cash transaction');
+                }
                 setFlash('Transaction moved to Recycle Bin.');
             } elseif ($action === 'update') {
-                CsvStore::update('cash_transactions', (string)($_POST['id'] ?? ''), [
+                $cashId = (string)($_POST['id'] ?? '');
+                $tx = CsvStore::find('cash_transactions', $cashId);
+                $date = trim((string)($_POST['date'] ?? date('Y-m-d')));
+                $amount = (float)($_POST['amount'] ?? 0);
+                if ($tx !== null) {
+                    Services::adjustSourceFromLinkedCash($tx, $amount, $date);
+                }
+                CsvStore::update('cash_transactions', $cashId, [
                     'date' => trim((string)($_POST['date'] ?? date('Y-m-d'))),
                     'type' => ($_POST['type'] ?? 'in') === 'out' ? 'out' : 'in',
                     'amount' => (string)(float)($_POST['amount'] ?? 0),

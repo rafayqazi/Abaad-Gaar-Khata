@@ -103,10 +103,14 @@ function handleEntityRoute(string $route): bool
                     CsvStore::deleteWhere('inventory_movements', fn($r) => ($r['reference_type'] ?? '') === 'gana_purchase' && (string)($r['reference_id'] ?? '') === $tripId);
                     CsvStore::deleteWhere('cash_transactions', fn($r) => ($r['reference_type'] ?? '') === 'gana_purchase' && (string)($r['reference_id'] ?? '') === $tripId);
                     CsvStore::deleteWhere('payments', fn($r) => ($r['reference_type'] ?? '') === 'gana_purchase' && (string)($r['reference_id'] ?? '') === $tripId);
+                    CsvStore::deleteWhere('gana_mill_entries', fn($r) => (string)($r['gana_purchase_id'] ?? '') === $tripId);
                 } else {
                     CsvStore::softDelete('purchase_invoices', $tripId, '', currentUser()['name'] ?? 'Admin', 'Deleted from transporter ledger');
                     CsvStore::deleteWhere('purchase_items', fn($r) => (string)($r['purchase_id'] ?? '') === $tripId);
+                    CsvStore::deleteWhere('inventory_movements', fn($r) => ($r['reference_type'] ?? '') === 'purchase' && (string)($r['reference_id'] ?? '') === $tripId);
+                    CsvStore::deleteWhere('cash_transactions', fn($r) => ($r['reference_type'] ?? '') === 'purchase' && (string)($r['reference_id'] ?? '') === $tripId);
                 }
+                Services::reconcileLinkedFinancialRecords();
                 setFlash('Transport trip entry deleted.');
             }
             redirect($slug . '?view=' . $ledgerId);
@@ -138,6 +142,11 @@ function handleEntityRoute(string $route): bool
                 CsvStore::deleteWhere('cash_transactions', fn($r) =>
                     (($r['reference_type'] ?? '') === 'settlement' && (string)($r['reference_id'] ?? '') === $id)
                     || (($r['reference_type'] ?? '') === 'settlement' && (string)($r['date'] ?? '') === (string)($payment['payment_date'] ?? '') && (float)($r['amount'] ?? 0) === (float)($payment['amount'] ?? 0))
+                );
+                CsvStore::deleteWhere('cash_transactions', fn($r) =>
+                    ($r['reference_type'] ?? '') === 'transporter_payment'
+                    && (string)($r['date'] ?? '') === (string)($payment['payment_date'] ?? '')
+                    && abs((float)($r['amount'] ?? 0) - (float)($payment['amount'] ?? 0)) < 0.009
                 );
                 CsvStore::insert('cash_transactions', [
                     'date' => $date,
@@ -445,14 +454,15 @@ function handleEntityRoute(string $route): bool
                     $vehicle = $vMap[(string)($p['vehicle_id'] ?? '')] ?? [];
                     $vn = trim(($vehicle['name'] ?? '') . (($vehicle['registration_number'] ?? '') !== '' ? ' - ' . $vehicle['registration_number'] : ''));
                     $vn = $vn !== '' ? $vn : '—';
-                    echo '<tr><td><strong>' . h($p['invoice_number']) . '</strong></td><td>Wheat Purchase</td><td>' . h($vn) . '</td><td>' . h($sups[(string)$p['supplier_id']]['name'] ?? '—') . '</td><td>' . h($p['purchase_date']) . '</td><td>' . number_format((float)$p['gross_kg'], 0) . ' kg</td><td>' . h(money($p['transport_rent'])) . '</td>';
+                    echo '<tr><td><strong>' . h($p['invoice_number']) . '</strong></td><td>Wheat Purchase</td><td>' . h($vn) . '</td><td>' . h($sups[(string)$p['supplier_id']]['name'] ?? '—') . '</td><td>' . h($p['purchase_date']) . '</td><td>' . number_format((float)$p['gross_kg'], 0) . ' kg</td><td>' . h(money($p['transport_rent'])) . ' / <strong>' . h(money($p['transport_rent_paid'] ?? 0)) . '</strong></td>';
                     echo '<td class="no-print"><form method="post" data-confirm="Delete this transport trip entry?" style="display:inline"><input type="hidden" name="csrf" value="' . h(csrfToken()) . '"><input type="hidden" name="action" value="delete_ledger_trip"><input type="hidden" name="ledger_id" value="' . h($viewId) . '"><input type="hidden" name="trip_type" value="wheat"><input type="hidden" name="trip_id" value="' . h($p['id']) . '"><button class="btn-icon danger" title="Delete Trip">' . Layout::icon('trash2', 14) . '</button></form></td></tr>';
                 }
                 foreach ($vGana as $gp) {
                     $vehicle = $vMap[(string)($gp['vehicle_id'] ?? '')] ?? [];
                     $vn = trim(($vehicle['name'] ?? '') . (($vehicle['registration_number'] ?? '') !== '' ? ' - ' . $vehicle['registration_number'] : ''));
                     $vn = $vn !== '' ? $vn : '—';
-                    echo '<tr><td><strong>' . h($gp['invoice_number']) . '</strong></td><td>' . storeLabel('Gana Purchase', 'Cotton Purchase') . '</td><td>' . h($vn) . '</td><td>Composite</td><td>' . h($gp['purchase_date']) . '</td><td>' . number_format((float)$gp['total_gross_kg'], 0) . ' kg</td><td>' . h(money($gp['transport_rent'] ?? 0)) . '</td>';
+                    $gpPaid = (float)($gp['transport_rent_paid'] ?? 0);
+                    echo '<tr><td><strong>' . h($gp['invoice_number']) . '</strong></td><td>' . storeLabel('Gana Purchase', 'Cotton Purchase') . '</td><td>' . h($vn) . '</td><td>Composite</td><td>' . h($gp['purchase_date']) . '</td><td>' . number_format((float)$gp['total_gross_kg'], 0) . ' kg</td><td>' . h(money($gp['transport_rent'] ?? 0)) . ' / <strong>' . h(money($gpPaid)) . '</strong></td>';
                     echo '<td class="no-print" style="display:flex;gap:6px"><a href="gana-purchase" class="btn-icon" title="Edit in Gana Purchase">' . Layout::icon('edit', 14) . '</a><form method="post" data-confirm="Delete this transport trip entry?" style="display:inline"><input type="hidden" name="csrf" value="' . h(csrfToken()) . '"><input type="hidden" name="action" value="delete_ledger_trip"><input type="hidden" name="ledger_id" value="' . h($viewId) . '"><input type="hidden" name="trip_type" value="gana"><input type="hidden" name="trip_id" value="' . h($gp['id']) . '"><button class="btn-icon danger" title="Delete Trip">' . Layout::icon('trash2', 14) . '</button></form></td></tr>';
                 }
                 foreach ($vPays as $pay) {
@@ -475,7 +485,10 @@ function handleEntityRoute(string $route): bool
                         $tvJson = h(json_encode($tv, JSON_UNESCAPED_UNICODE));
                         echo '<tr><td><strong>' . h($tv['name']) . '</strong></td><td><span class="badge gray">' . h($tv['registration_number'] ?: 'No Number') . '</span></td><td>' . h($tv['description'] ?: '—') . '</td>';
                         echo '<td class="no-print" style="display:flex;gap:6px"><button type="button" class="btn-icon" title="Edit Vehicle" onclick=\'openEditTransVeh(' . $tvJson . ')\'>' . Layout::icon('edit', 14) . '</button>';
-                        echo '<form method="post" data-confirm="Delete this vehicle from transporter?" style="display:inline"><input type="hidden" name="csrf" value="' . h(csrfToken()) . '"><input type="hidden" name="action" value="delete_vehicle"><input type="hidden" name="transporter_id" value="' . h($viewId) . '"><input type="hidden" name="vehicle_id" value="' . h($tv['id']) . '"><button type="submit" class="btn-icon danger">' . Layout::icon('trash2', 14) . '</button></form></td></tr>';
+                        $tvStats = Services::getAllVehicleStats()[(string)$tv['id']] ?? null;
+                        $tvBalance = $tvStats ? (float)$tvStats['balance'] : 0.0;
+                        $tvDeleteBlocked = $tvBalance > 0.009;
+                        echo '<form method="post" data-confirm="' . ($tvDeleteBlocked ? 'Cannot delete: clear this vehicle transport payable first.' : 'Delete this vehicle from transporter?') . '" style="display:inline"><input type="hidden" name="csrf" value="' . h(csrfToken()) . '"><input type="hidden" name="action" value="delete_vehicle"><input type="hidden" name="transporter_id" value="' . h($viewId) . '"><input type="hidden" name="vehicle_id" value="' . h($tv['id']) . '"><button type="submit" class="btn-icon danger" title="' . ($tvDeleteBlocked ? h('Payable: ' . money($tvBalance) . ' - clear it first') : 'Delete Vehicle') . '"' . ($tvDeleteBlocked ? ' disabled style="opacity:.45;cursor:not-allowed"' : '') . '>' . Layout::icon('trash2', 14) . '</button></form></td></tr>';
                     }
                     echo '</tbody></table></div>';
                 }

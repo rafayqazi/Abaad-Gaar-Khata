@@ -186,7 +186,7 @@ function handleGanaRoutes(string $route): bool
         if (empty($entries)) {
             echo '<div class="empty-state">No transport entries yet. Transport entries are added from Gana purchases.</div>';
         } else {
-            echo '<div class="table-wrap"><table><thead><tr><th>Transporter Name</th><th>Vehicle Number</th><th>Weight (KG)</th><th>Katoti (KG)</th><th>Transport Paid</th><th>Transport Remaining</th><th>Status</th></tr></thead><tbody>';
+            echo '<div class="table-wrap"><table><thead><tr><th>Transporter Name</th><th>Vehicle Number</th><th>Weight (KG)</th><th>Katoti (KG)</th><th>Total Bill</th><th>Transport Paid</th><th>Transport Remaining</th><th>Status</th></tr></thead><tbody>';
             foreach (array_reverse($entries) as $entry) {
                 $transporterId = (string)($entry['transporter_id'] ?? '');
                 $vehicleId = (string)($entry['vehicle_id'] ?? '');
@@ -195,7 +195,7 @@ function handleGanaRoutes(string $route): bool
                 $vehicleNumber = trim((string)($vehicles[$vehicleId]['registration_number'] ?? $vehicleName));
                 $paidShare = (float)($entry['transport_rent_paid_share'] ?? 0);
                 $remainingShare = (float)($entry['transport_rent_remaining_share'] ?? 0);
-                echo '<tr><td><strong>' . h($transportName !== '' ? $transportName : '—') . '</strong></td><td>' . h($vehicleNumber !== '' ? $vehicleNumber : '—') . '</td><td>' . h(number_format((float)$entry['net_kg'], 2) . ' KG') . '</td><td>' . h(number_format((float)$entry['katoti_kg'], 2) . ' KG') . '</td><td>' . h(money($paidShare)) . '</td><td><strong>' . h(money($remainingShare)) . '</strong></td>';
+                echo '<tr><td><strong>' . h($transportName !== '' ? $transportName : '—') . '</strong></td><td>' . h($vehicleNumber !== '' ? $vehicleNumber : '—') . '</td><td>' . h(number_format((float)$entry['net_kg'], 2) . ' KG') . '</td><td>' . h(number_format((float)$entry['katoti_kg'], 2) . ' KG') . '</td><td>' . h(money((float)$entry['mill_amount'])) . '</td><td>' . h(money($paidShare)) . '</td><td><strong>' . h(money($remainingShare)) . '</strong></td>';
                 echo '<td><span class="badge ' . ($remainingShare > 0 ? 'amber' : 'green') . '">' . ($remainingShare > 0 ? 'Balance Due' : 'Settled') . '</span></td></tr>';
             }
             echo '</tbody></table></div>';

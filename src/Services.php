@@ -12,6 +12,119 @@ final class Services
         return $map;
     }
 
+    public static function adjustSourceFromLinkedCash(array $tx, float $newAmount, ?string $newDate = null): void
+    {
+        $referenceType = (string)($tx['reference_type'] ?? '');
+        $referenceId = (string)($tx['reference_id'] ?? '');
+        $oldAmount = (float)($tx['amount'] ?? 0);
+        $date = $newDate ?: (string)($tx['date'] ?? date('Y-m-d'));
+
+        if ($referenceType === 'purchase') {
+            $purchase = CsvStore::find('purchase_invoices', $referenceId);
+            if ($purchase) {
+                $paid = max(0.0, (float)$purchase['paid_amount'] - $oldAmount + $newAmount);
+                $net = (float)$purchase['net_payable'];
+                $remaining = max(0.0, round($net - $paid, 2));
+                CsvStore::update('purchase_invoices', $referenceId, [
+                    'purchase_date' => $date,
+                    'paid_amount' => (string)$paid,
+                    'remaining_amount' => (string)$remaining,
+                    'status' => $remaining <= 0.01 ? 'Paid' : ($paid > 0 ? 'Partial' : 'Unpaid'),
+                ]);
+            }
+        } elseif ($referenceType === 'sale') {
+            $sale = CsvStore::find('sales_invoices', $referenceId);
+            if ($sale) {
+                $paid = max(0.0, (float)$sale['paid_amount'] - $oldAmount + $newAmount);
+                $net = (float)$sale['net_amount'];
+                $remaining = max(0.0, round($net - $paid, 2));
+                CsvStore::update('sales_invoices', $referenceId, [
+                    'sale_date' => $date,
+                    'paid_amount' => (string)$paid,
+                    'remaining_amount' => (string)$remaining,
+                    'status' => $remaining <= 0.01 ? 'Paid' : ($paid > 0 ? 'Partial' : 'Unpaid'),
+                ]);
+            }
+        } elseif ($referenceType === 'gana_mill_entry') {
+            $entry = CsvStore::find('gana_mill_entries', $referenceId);
+            if ($entry) {
+                $received = max(0.0, (float)$entry['received_amount'] - $oldAmount + $newAmount);
+                CsvStore::update('gana_mill_entries', $referenceId, [
+                    'sale_date' => $date,
+                    'received_amount' => (string)$received,
+                    'status' => $received > 0 ? 'Received' : 'Pending',
+                ]);
+            }
+        } elseif ($referenceType === 'gana_sale') {
+            $sale = CsvStore::find('gana_sales', $referenceId);
+            if ($sale) {
+                $paid = max(0.0, (float)$sale['paid_amount'] - $oldAmount + $newAmount);
+                $net = (float)$sale['total_amount'];
+                $remaining = max(0.0, round($net - $paid, 2));
+                CsvStore::update('gana_sales', $referenceId, [
+                    'sale_date' => $date,
+                    'paid_amount' => (string)$paid,
+                    'remaining_amount' => (string)$remaining,
+                    'status' => $remaining <= 0.01 ? 'Paid' : ($paid > 0 ? 'Partial' : 'Unpaid'),
+                ]);
+            }
+        } elseif ($referenceType === 'settlement') {
+            $payment = CsvStore::find('payments', $referenceId);
+            if ($payment) {
+                CsvStore::update('payments', $referenceId, [
+                    'amount' => (string)$newAmount,
+                    'payment_date' => $date,
+                ]);
+            }
+        } elseif ($referenceType === 'gana_purchase') {
+            $purchase = CsvStore::find('gana_purchases', $referenceId);
+            if (!$purchase) {
+                return;
+            }
+            if (($tx['category'] ?? '') === 'Vehicle / Transport Advance') {
+                CsvStore::deleteWhere('payments', fn($p) =>
+                    ($p['reference_type'] ?? '') === 'gana_purchase'
+                    && (string)$p['reference_id'] === $referenceId
+                );
+                if ($newAmount > 0) {
+                    CsvStore::insert('payments', [
+                        'party_type' => (string)$purchase['transporter_id'] !== '' ? 'transporter' : 'vehicle',
+                        'party_id' => (string)$purchase['transporter_id'] !== '' ? (string)$purchase['transporter_id'] : (string)$purchase['vehicle_id'],
+                        'direction' => 'out',
+                        'amount' => (string)$newAmount,
+                        'payment_date' => $date,
+                        'reference_type' => 'gana_purchase',
+                        'reference_id' => $referenceId,
+                        'account_type' => 'cash',
+                        'bank_account_id' => '',
+                        'note' => 'Advance transport rent for ' . ($purchase['invoice_number'] ?? ''),
+                    ]);
+                }
+            } else {
+                $paid = max(0.0, (float)$purchase['paid_amount'] - $oldAmount + $newAmount);
+                $rows = array_values(array_filter(CsvStore::read('gana_purchase_suppliers'), fn($r) => (string)$r['gana_purchase_id'] === $referenceId));
+                $delta = round($newAmount - $oldAmount, 2);
+                if ($delta !== 0.0 && !empty($rows)) {
+                    $row = $rows[0];
+                    $rowPaid = (float)$row['paid_amount'];
+                    $rowPaid = max(0.0, $rowPaid + $delta);
+                    $rowAmount = (float)$row['amount'];
+                    $rowPaid = min($rowPaid, $rowAmount);
+                    CsvStore::update('gana_purchase_suppliers', (string)$row['id'], [
+                        'paid_amount' => (string)$rowPaid,
+                        'remaining_amount' => (string)max(0.0, round($rowAmount - $rowPaid, 2)),
+                    ]);
+                }
+                CsvStore::update('gana_purchases', $referenceId, [
+                    'purchase_date' => $date,
+                    'paid_amount' => (string)$paid,
+                ]);
+            }
+        }
+
+        self::syncGanaTransportPaymentLinks();
+    }
+
     public static function getProductStockKg(string|int $productId): float
     {
         $pid = (string)$productId;
@@ -161,11 +274,245 @@ final class Services
         CsvStore::write('vehicles', $vehicles);
     }
 
+    public static function reconcileLinkedFinancialRecords(): void
+    {
+        self::syncGanaTransportPaymentLinks();
+
+        CsvStore::deleteWhere('cash_transactions', function (array $tx): bool {
+            $referenceType = (string)($tx['reference_type'] ?? '');
+            return in_array($referenceType, [
+                'purchase',
+                'sale',
+                'gana_purchase',
+                'gana_mill_entry',
+                'gana_sale',
+                'settlement',
+                'transporter_payment',
+            ], true);
+        });
+
+        $suppliers = self::indexBy(CsvStore::read('suppliers'));
+        $customers = self::indexBy(CsvStore::read('customers'));
+        $transporters = self::indexBy(CsvStore::read('transporters'));
+        $vehicles = self::indexBy(CsvStore::read('vehicles'));
+
+        foreach (CsvStore::read('purchase_invoices') as $purchase) {
+            $paid = (float)($purchase['paid_amount'] ?? 0);
+            if ($paid <= 0) {
+                continue;
+            }
+            $supplierId = (string)($purchase['supplier_id'] ?? '');
+            CsvStore::insert('cash_transactions', [
+                'date' => (string)($purchase['purchase_date'] ?? date('Y-m-d')),
+                'type' => 'out',
+                'amount' => (string)$paid,
+                'account_type' => 'cash',
+                'bank_account_id' => '',
+                'category' => 'Purchase Payment',
+                'party_name' => $suppliers[$supplierId]['name'] ?? '',
+                'reference_type' => 'purchase',
+                'reference_id' => (string)$purchase['id'],
+                'description' => 'Payment for ' . ($purchase['invoice_number'] ?? ''),
+                'created_by' => 'System',
+            ]);
+        }
+
+        foreach (CsvStore::read('sales_invoices') as $sale) {
+            $paid = (float)($sale['paid_amount'] ?? 0);
+            if ($paid <= 0) {
+                continue;
+            }
+            $customerId = (string)($sale['customer_id'] ?? '');
+            CsvStore::insert('cash_transactions', [
+                'date' => (string)($sale['sale_date'] ?? date('Y-m-d')),
+                'type' => 'in',
+                'amount' => (string)$paid,
+                'account_type' => 'cash',
+                'bank_account_id' => '',
+                'category' => 'POS Sale',
+                'party_name' => $customers[$customerId]['name'] ?? '',
+                'reference_type' => 'sale',
+                'reference_id' => (string)$sale['id'],
+                'description' => 'Payment for ' . ($sale['invoice_number'] ?? ''),
+                'created_by' => 'System',
+            ]);
+        }
+
+        foreach (CsvStore::read('gana_purchase_suppliers') as $row) {
+            $paid = (float)($row['paid_amount'] ?? 0);
+            if ($paid <= 0) {
+                continue;
+            }
+            $purchase = CsvStore::find('gana_purchases', (string)$row['gana_purchase_id']);
+            if (!$purchase) {
+                continue;
+            }
+            $supplierId = (string)($row['supplier_id'] ?? '');
+            CsvStore::insert('cash_transactions', [
+                'date' => (string)($purchase['purchase_date'] ?? date('Y-m-d')),
+                'type' => 'out',
+                'amount' => (string)$paid,
+                'account_type' => 'cash',
+                'bank_account_id' => '',
+                'category' => 'Gana Purchase Payment',
+                'party_name' => $suppliers[$supplierId]['name'] ?? 'Supplier',
+                'reference_type' => 'gana_purchase',
+                'reference_id' => (string)$purchase['id'],
+                'description' => 'Payment for ' . ($purchase['invoice_number'] ?? ''),
+                'created_by' => 'System',
+            ]);
+        }
+
+        foreach (CsvStore::read('gana_mill_entries') as $entry) {
+            $received = (float)($entry['received_amount'] ?? 0);
+            if ($received <= 0) {
+                continue;
+            }
+            CsvStore::insert('cash_transactions', [
+                'date' => (string)($entry['sale_date'] ?? date('Y-m-d')),
+                'type' => 'in',
+                'amount' => (string)$received,
+                'account_type' => 'cash',
+                'bank_account_id' => '',
+                'category' => 'Gana Mill Receipt',
+                'party_name' => 'Mill',
+                'reference_type' => 'gana_mill_entry',
+                'reference_id' => (string)$entry['id'],
+                'description' => 'Mill receipt for Gana purchase',
+                'created_by' => 'System',
+            ]);
+        }
+
+        foreach (CsvStore::read('gana_sales') as $sale) {
+            $paid = (float)($sale['paid_amount'] ?? 0);
+            if ($paid <= 0) {
+                continue;
+            }
+            CsvStore::insert('cash_transactions', [
+                'date' => (string)($sale['sale_date'] ?? date('Y-m-d')),
+                'type' => 'in',
+                'amount' => (string)$paid,
+                'account_type' => 'cash',
+                'bank_account_id' => '',
+                'category' => 'Gana Sale',
+                'party_name' => 'Customer',
+                'reference_type' => 'gana_sale',
+                'reference_id' => (string)$sale['id'],
+                'description' => 'Payment for ' . ($sale['invoice_number'] ?? ''),
+                'created_by' => 'System',
+            ]);
+        }
+
+        foreach (CsvStore::read('payments') as $payment) {
+            $amount = (float)($payment['amount'] ?? 0);
+            if ($amount <= 0) {
+                continue;
+            }
+            $partyType = (string)($payment['party_type'] ?? '');
+            $partyId = (string)($payment['party_id'] ?? '');
+            $partyName = '';
+            if ($partyType === 'customer') {
+                $partyName = $customers[$partyId]['name'] ?? '';
+            } elseif ($partyType === 'supplier') {
+                $partyName = $suppliers[$partyId]['name'] ?? '';
+            } elseif ($partyType === 'transporter') {
+                $partyName = $transporters[$partyId]['name'] ?? '';
+            } elseif ($partyType === 'vehicle') {
+                $vehicle = $vehicles[$partyId] ?? null;
+                $transporterId = (string)($vehicle['transporter_id'] ?? '');
+                $partyName = ($transporters[$transporterId]['name'] ?? 'Transporter') . ' - ' . (($vehicle['registration_number'] ?? '') ?: ($vehicle['name'] ?? 'Vehicle'));
+            }
+
+            $referenceType = (string)($payment['reference_type'] ?? '');
+            if ($referenceType === 'gana_purchase') {
+                $purchase = CsvStore::find('gana_purchases', (string)$payment['reference_id']);
+                CsvStore::insert('cash_transactions', [
+                    'date' => (string)($payment['payment_date'] ?? date('Y-m-d')),
+                    'type' => 'out',
+                    'amount' => (string)$amount,
+                    'account_type' => (string)($payment['account_type'] ?? 'cash'),
+                    'bank_account_id' => (string)($payment['bank_account_id'] ?? ''),
+                    'category' => 'Vehicle / Transport Advance',
+                    'party_name' => $partyName,
+                    'reference_type' => 'gana_purchase',
+                    'reference_id' => (string)$payment['reference_id'],
+                    'description' => 'Advance transport rent for ' . ($purchase['invoice_number'] ?? ''),
+                    'created_by' => 'System',
+                ]);
+            } else {
+                $direction = (string)($payment['direction'] ?? 'out');
+                CsvStore::insert('cash_transactions', [
+                    'date' => (string)($payment['payment_date'] ?? date('Y-m-d')),
+                    'type' => $direction === 'in' ? 'in' : 'out',
+                    'amount' => (string)$amount,
+                    'account_type' => (string)($payment['account_type'] ?? 'cash'),
+                    'bank_account_id' => (string)($payment['bank_account_id'] ?? ''),
+                    'category' => $partyType === 'customer' ? 'Customer Receipt' : 'Ledger Payment',
+                    'party_name' => $partyName,
+                    'reference_type' => 'settlement',
+                    'reference_id' => (string)$payment['id'],
+                    'description' => (string)($payment['note'] ?? ''),
+                    'created_by' => 'System',
+                ]);
+            }
+        }
+    }
+
     public static function syncGanaTransportPaymentLinks(): void
     {
         $purchases = CsvStore::read('gana_purchases');
         $payments = CsvStore::read('payments');
         $vehicles = self::indexBy(CsvStore::read('vehicles'));
+
+        $validTransportPayments = [];
+        $validGanaAdvancePayments = [];
+        foreach ($payments as $pay) {
+            $amount = (float)($pay['amount'] ?? 0);
+            if ($amount <= 0) {
+                continue;
+            }
+            $referenceType = (string)($pay['reference_type'] ?? '');
+            $date = (string)($pay['payment_date'] ?? '');
+            if ($referenceType === 'settlement') {
+                $validTransportPayments[] = [
+                    'date' => $date,
+                    'amount' => $amount,
+                ];
+            } elseif ($referenceType === 'gana_purchase') {
+                $validGanaAdvancePayments[] = [
+                    'purchase_id' => (string)($pay['reference_id'] ?? ''),
+                    'amount' => $amount,
+                ];
+            }
+        }
+
+        CsvStore::deleteWhere('cash_transactions', function (array $tx) use ($validTransportPayments, $validGanaAdvancePayments): bool {
+            $category = (string)($tx['category'] ?? '');
+            $type = (string)($tx['type'] ?? '');
+            if ($type !== 'out') {
+                return false;
+            }
+            $amount = (float)($tx['amount'] ?? 0);
+            $date = (string)($tx['date'] ?? '');
+            if ($category === 'Transporter Payment') {
+                foreach ($validTransportPayments as $pay) {
+                    if ($pay['date'] === $date && abs($pay['amount'] - $amount) < 0.009) {
+                        return false;
+                    }
+                }
+                return true;
+            }
+            if ($category === 'Vehicle / Transport Advance') {
+                $purchaseId = (string)($tx['reference_id'] ?? '');
+                foreach ($validGanaAdvancePayments as $pay) {
+                    if ($pay['purchase_id'] === $purchaseId && abs($pay['amount'] - $amount) < 0.009) {
+                        return false;
+                    }
+                }
+                return true;
+            }
+            return false;
+        });
 
         $advanceByPurchase = [];
         $settlementByTransporter = [];
@@ -274,6 +621,7 @@ final class Services
             $totalKg = 0.0;
             $rentTotal = 0.0;
             $paidTotal = 0.0;
+            $hasGanaTrip = false;
 
             foreach ($purchases as $p) {
                 $pTid = (string)($p['transporter_id'] ?? '');
@@ -292,6 +640,7 @@ final class Services
                 $gpTid = (string)($gp['transporter_id'] ?? '');
                 $gpVid = (string)($gp['vehicle_id'] ?? '');
                 if ($gpTid === $tid || ($gpTid === '' && $gpVid !== '' && in_array($gpVid, $vIds, true))) {
+                    $hasGanaTrip = true;
                     $trips++;
                     $totalKg += (float)($gp['total_gross_kg'] ?? 0);
                     $rAmt = (float)($gp['transport_rent'] ?? 0);
@@ -312,18 +661,16 @@ final class Services
                 $pid = (string)($pay['party_id'] ?? '');
                 $amt = (float)($pay['amount'] ?? 0);
                 $referenceType = (string)($pay['reference_type'] ?? '');
-                if ($referenceType === 'gana_purchase' || $referenceType === 'settlement') {
-                    continue;
-                }
-                if ($pt === 'transporter' && $pid === $tid) {
+                if (!$hasGanaTrip && $referenceType === 'settlement' && $pt === 'transporter' && $pid === $tid) {
                     $paidTotal += $amt;
-                    if (($pay['reference_type'] ?? '') === 'gana_purchase') {
-                        $gpVid = $gpVehMap[(string)($pay['reference_id'] ?? '')] ?? '';
-                        if ($gpVid !== '' && isset($vPaid[$gpVid])) {
-                            $vPaid[$gpVid] += $amt;
-                        }
+                } elseif (!$hasGanaTrip && $referenceType === 'settlement' && $pt === 'vehicle' && in_array($pid, $vIds, true)) {
+                    $paidTotal += $amt;
+                    if (isset($vPaid[$pid])) {
+                        $vPaid[$pid] += $amt;
                     }
-                } elseif ($pt === 'vehicle' && in_array($pid, $vIds, true)) {
+                } elseif ($referenceType !== 'gana_purchase' && $referenceType !== 'settlement' && $pt === 'transporter' && $pid === $tid) {
+                    $paidTotal += $amt;
+                } elseif ($referenceType !== 'gana_purchase' && $referenceType !== 'settlement' && $pt === 'vehicle' && in_array($pid, $vIds, true)) {
                     $paidTotal += $amt;
                     if (isset($vPaid[$pid])) {
                         $vPaid[$pid] += $amt;
@@ -379,6 +726,7 @@ final class Services
             }
             foreach ($ganaPurchases as $gp) {
                 if ((string)($gp['vehicle_id'] ?? '') === $id) {
+                    $hasGanaTrip = true;
                     $trips++;
                     $totalKg += (float)($gp['total_gross_kg'] ?? 0);
                     $rentTotal += (float)($gp['transport_rent'] ?? 0);
@@ -387,10 +735,13 @@ final class Services
             }
             foreach ($payments as $pay) {
                 $referenceType = (string)($pay['reference_type'] ?? '');
-                if ($referenceType === 'gana_purchase' || $referenceType === 'settlement') {
+                if ($referenceType === 'gana_purchase') {
                     continue;
                 }
-                if (($pay['party_type'] ?? '') === 'vehicle' && (string)($pay['party_id'] ?? '') === $id) {
+                if (!$hasGanaTrip && $referenceType === 'settlement' && ($pay['party_type'] ?? '') === 'vehicle' && (string)($pay['party_id'] ?? '') === $id) {
+                    $paidTotal += (float)($pay['amount'] ?? 0);
+                }
+                if ($referenceType !== 'settlement' && ($pay['party_type'] ?? '') === 'vehicle' && (string)($pay['party_id'] ?? '') === $id) {
                     $paidTotal += (float)($pay['amount'] ?? 0);
                 }
             }
@@ -488,6 +839,7 @@ final class Services
 
     public static function getCashFlowSummary(?array $range = null): array
     {
+        self::reconcileLinkedFinancialRecords();
         $settings = appSettings();
         $openingCash = (float)($settings['cash_opening_balance'] ?? 0);
         $cashTx = CsvStore::read('cash_transactions');
