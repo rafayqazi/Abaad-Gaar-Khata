@@ -40,7 +40,7 @@ function handleReportsRoute(string $route): bool
         . "Purchases: " . money($dash['purchase_total']) . "\n"
         . "Expenses: " . money($dash['expenses']) . "\n"
         . "Net Profit: " . money($dash['net_profit']) . "\n"
-        . "Cash In: " . money($cash['cash_in_hand']) . "\n"
+        . "Cash In: " . money($cash['total_cash_in']) . "\n"
         . "Generated: " . date('d M Y h:i A');
     $waUrl = 'https://wa.me/?text=' . rawurlencode($waText);
 
@@ -87,7 +87,7 @@ function handleReportsRoute(string $route): bool
         echo '<div class="report-kpi"><div class="rk-head"><span>Purchases</span>' . Layout::icon('shopping-cart', 16) . '</div><strong>' . h(money($dash['purchase_total'])) . '</strong></div>';
         echo '<div class="report-kpi"><div class="rk-head"><span>Expenses</span>' . Layout::icon('receipt', 16) . '</div><strong>' . h(money($dash['expenses'])) . '</strong></div>';
         echo '<div class="report-kpi accent-green"><div class="rk-head"><span>Net Profit</span>' . Layout::icon('dollar-sign', 16) . '</div><strong>' . h(money($dash['net_profit'])) . '</strong></div>';
-        echo '<div class="report-kpi accent-green"><div class="rk-head"><span>Cash In</span>' . Layout::icon('arrow-down-left', 16) . '</div><strong>' . h(money($cash['cash_in_hand'])) . '</strong></div>';
+        echo '<div class="report-kpi accent-green"><div class="rk-head"><span>Cash In</span>' . Layout::icon('arrow-down-left', 16) . '</div><strong>' . h(money($cash['total_cash_in'])) . '</strong></div>';
         echo '<div class="report-kpi accent-red"><div class="rk-head"><span>Cash Out</span>' . Layout::icon('arrow-up-right', 16) . '</div><strong>' . h(money($cash['total_cash_out'])) . '</strong></div>';
         echo '<div class="report-kpi"><div class="rk-head"><span>Receivable</span>' . Layout::icon('users', 16) . '</div><strong>' . h(money($dash['receivable'])) . '</strong></div>';
         echo '<div class="report-kpi accent-gold"><div class="rk-head"><span>Payable</span>' . Layout::icon('wallet', 16) . '</div><strong>' . h(money($dash['payable'])) . '</strong></div>';

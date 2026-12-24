@@ -92,6 +92,7 @@ function syncGanaMillEntries(array $purchase, array $supplierRows): void
 function handleGanaRoutes(string $route): bool
 {
     if ($route === '/gana-sale') {
+        Services::syncGanaTransportPaymentLinks();
         $backfillPurchases = CsvStore::read('gana_purchases');
         $backfillSupplierRows = CsvStore::read('gana_purchase_suppliers');
         foreach ($backfillPurchases as $backfillPurchase) {
@@ -161,50 +162,6 @@ function handleGanaRoutes(string $route): bool
         $transporters = Services::indexBy(CsvStore::read('transporters'));
         $vehicles = Services::indexBy(CsvStore::read('vehicles'));
 
-        // Include transporter/vehicle settlement payments from payments.csv (FIFO across entries)
-        $settlementPool = [];
-        $vehToTransporter = [];
-        foreach ($vehicles as $vid => $vRow) {
-            $vehToTransporter[(string)$vid] = (string)($vRow['transporter_id'] ?? '');
-        }
-        foreach (CsvStore::read('payments') as $pay) {
-            if (($pay['reference_type'] ?? '') !== 'settlement') {
-                continue;
-            }
-            $pt = $pay['party_type'] ?? '';
-            $pid = (string)($pay['party_id'] ?? '');
-            $amt = (float)($pay['amount'] ?? 0);
-            if ($amt <= 0) {
-                continue;
-            }
-            if ($pt === 'transporter' && $pid !== '') {
-                $settlementPool[$pid] = ($settlementPool[$pid] ?? 0.0) + $amt;
-            } elseif ($pt === 'vehicle' && $pid !== '') {
-                $tid = $vehToTransporter[$pid] ?? '';
-                if ($tid !== '') {
-                    $settlementPool[$tid] = ($settlementPool[$tid] ?? 0.0) + $amt;
-                }
-            }
-        }
-
-        foreach ($allEntries as &$entry) {
-            $tid = (string)($entry['transporter_id'] ?? '');
-            if ($tid === '' && !empty($entry['vehicle_id'])) {
-                $tid = $vehToTransporter[(string)$entry['vehicle_id']] ?? '';
-            }
-            $paid = (float)($entry['transport_rent_paid_share'] ?? 0);
-            $rem = (float)($entry['transport_rent_remaining_share'] ?? 0);
-            if ($tid !== '' && ($settlementPool[$tid] ?? 0.0) > 0.001 && $rem > 0.001) {
-                $apply = min($rem, $settlementPool[$tid]);
-                $paid = round($paid + $apply, 2);
-                $rem = max(0.0, round($rem - $apply, 2));
-                $settlementPool[$tid] = round($settlementPool[$tid] - $apply, 2);
-            }
-            $entry['transport_rent_paid_share'] = (string)$paid;
-            $entry['transport_rent_remaining_share'] = (string)$rem;
-        }
-        unset($entry);
-
         $entries = array_values(array_filter($allEntries, fn($r) => inDateRange((string)($r['sale_date'] ?? ''), $range)));
         $totalKg = array_sum(array_map(fn($r) => (float)($r['net_kg'] ?? 0), $entries));
         $totalPurchase = array_sum(array_map(fn($r) => (float)($r['purchase_amount'] ?? 0), $entries));
@@ -256,6 +213,7 @@ function handleGanaRoutes(string $route): bool
     }
 
     if ($route === '/gana-purchase') {
+        Services::syncGanaTransportPaymentLinks();
         if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             verifyCsrf();
             $action = $_POST['action'] ?? 'create';
@@ -404,6 +362,7 @@ function handleGanaRoutes(string $route): bool
                     'purchase_date' => $date,
                     'total_net_kg' => (string)$totNet,
                     'transport_rent' => (string)$transportRent,
+                    'transport_rent_paid' => (string)$transportRentPaid,
                     'vehicle_id' => $vehicleId,
                     'transporter_id' => $transporterId,
                 ]), $savedRows);
@@ -437,7 +396,6 @@ function handleGanaRoutes(string $route): bool
                         ]);
                     }
                 }
-                syncGanaMillEntries($gp, $savedRows);
                 if ($transportRentPaid > 0) {
                     $trRec = $transporterId !== '' ? CsvStore::find('transporters', $transporterId) : null;
                     $vehRec = $vehicleId !== '' ? CsvStore::find('vehicles', $vehicleId) : null;
@@ -482,6 +440,7 @@ function handleGanaRoutes(string $route): bool
                         'created_by' => currentUser()['name'] ?? 'Admin',
                     ]);
                 }
+                Services::syncGanaTransportPaymentLinks();
                 setFlash('Gana purchase updated.');
                 redirect('gana-purchase');
             }
@@ -622,6 +581,7 @@ function handleGanaRoutes(string $route): bool
                     ]);
                 }
             }
+            syncGanaMillEntries($gp, $savedRows);
             if ($transportRentPaid > 0) {
                 $trRec = $transporterId !== '' ? CsvStore::find('transporters', $transporterId) : null;
                 $vehRec = $vehicleId !== '' ? CsvStore::find('vehicles', $vehicleId) : null;
@@ -666,6 +626,7 @@ function handleGanaRoutes(string $route): bool
                     'created_by' => currentUser()['name'] ?? 'Admin',
                 ]);
             }
+            Services::syncGanaTransportPaymentLinks();
             CsvStore::insert('inventory_movements', [
                 'inventory_type' => 'gana',
                 'product_id' => (string)$ganaProdId,
@@ -757,18 +718,19 @@ function handleGanaRoutes(string $route): bool
         if (empty($list)) {
             echo '<div class="empty-state">No Gana purchases recorded yet.</div>';
         } else {
-            echo '<div class="table-wrap"><table><thead><tr><th>Invoice</th><th>Date</th><th>Vehicle</th><th>Net Quantity</th><th>Total Bill</th><th>Paid to Suppliers</th><th>Status</th><th>Action</th></tr></thead><tbody>';
+            echo '<div class="table-wrap"><table><thead><tr><th>Invoice</th><th>Date</th><th>Transporter</th><th>Vehicle</th><th>Vehicle No.</th><th>Net Quantity</th><th>Total Bill</th><th>Paid to Suppliers</th><th>Status</th><th>Action</th></tr></thead><tbody>';
             foreach (array_reverse($list) as $r) {
                 $vehRow = $vehicles[(string)($r['vehicle_id'] ?? '')] ?? null;
                 $trId = (string)($r['transporter_id'] ?? ($vehRow['transporter_id'] ?? ''));
                 $trName = $transporters[$trId]['name'] ?? '';
-                $veh = ($trName !== '' ? $trName . ' — ' : '') . ($vehRow['name'] ?? '—');
+                $vehName = $vehRow['name'] ?? '—';
+                $vehNo = $vehRow['registration_number'] ?? '';
                 $soldOut = ($r['status'] ?? '') === 'Sold Out';
                 $purchaseMillTotal = array_sum(array_map(
                     fn($e) => (string)($e['gana_purchase_id'] ?? '') === (string)$r['id'] ? (float)($e['mill_amount'] ?? 0) : 0.0,
                     $millEntries
                 ));
-                echo '<tr data-search-item><td><strong>' . h($r['invoice_number']) . '</strong></td><td>' . h($r['purchase_date']) . '</td><td>' . h($veh) . '</td><td>' . h(formatMannKg((float)$r['total_net_kg'])) . '</td><td>' . h(money($purchaseMillTotal > 0 ? $purchaseMillTotal : $r['total_amount'])) . '</td><td>' . h(money($r['paid_amount'])) . '</td><td><span class="badge ' . ($soldOut ? 'gray' : 'green') . '">' . h($r['status'] ?: 'Active') . '</span></td>';
+                echo '<tr data-search-item><td><strong>' . h($r['invoice_number']) . '</strong></td><td>' . h($r['purchase_date']) . '</td><td>' . h($trName ?: '—') . '</td><td>' . h($vehName) . '</td><td>' . h($vehNo ?: '—') . '</td><td>' . h(formatMannKg((float)$r['total_net_kg'])) . '</td><td>' . h(money($purchaseMillTotal > 0 ? $purchaseMillTotal : $r['total_amount'])) . '</td><td>' . h(money($r['paid_amount'])) . '</td><td><span class="badge ' . ($soldOut ? 'gray' : 'green') . '">' . h($r['status'] ?: 'Active') . '</span></td>';
                 echo '<td>';
                 if (!$soldOut) {
                     $purchaseSupplierRows = array_values(array_filter(

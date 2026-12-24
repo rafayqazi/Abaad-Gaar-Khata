@@ -194,9 +194,17 @@ function handleEntityRoute(string $route): bool
                     (($r['reference_type'] ?? '') === 'settlement' && (string)($r['reference_id'] ?? '') === $id)
                     || (($r['reference_type'] ?? '') === 'settlement' && (string)($r['date'] ?? '') === (string)($payment['payment_date'] ?? '') && (float)($r['amount'] ?? 0) === (float)($payment['amount'] ?? 0))
                 );
+                if (($payment['reference_type'] ?? '') === 'gana_purchase') {
+                    CsvStore::deleteWhere('cash_transactions', fn($r) =>
+                        ($r['reference_type'] ?? '') === 'gana_purchase'
+                        && (string)($r['reference_id'] ?? '') === (string)($payment['reference_id'] ?? '')
+                        && ($r['category'] ?? '') === 'Vehicle / Transport Advance'
+                    );
+                }
                 if (($payment['party_type'] ?? '') === 'employee') {
                     CsvStore::deleteWhere('expenses', fn($r) => ($r['category'] ?? '') === 'Salary' && (string)($r['date'] ?? '') === (string)($payment['payment_date'] ?? '') && (float)($r['amount'] ?? 0) === (float)($payment['amount'] ?? 0));
                 }
+                Services::syncGanaTransportPaymentLinks();
                 setFlash('Ledger payment deleted.');
             }
             redirect($slug . '?view=' . $ledgerId);
@@ -245,6 +253,7 @@ function handleEntityRoute(string $route): bool
                     'description' => $note,
                     'created_by' => currentUser()['name'] ?? 'Admin',
                 ]);
+                Services::syncGanaTransportPaymentLinks();
                 setFlash('Transporter payment recorded.');
             }
             redirect('vehicles?view=' . $tid);
