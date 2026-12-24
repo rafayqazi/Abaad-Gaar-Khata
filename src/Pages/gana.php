@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
 
+// Gana/Cotton route module - loaded by index.php.
+
 function syncGanaMillEntries(array $purchase, array $supplierRows): void
 {
     $purchaseId = (string)($purchase['id'] ?? '');
