@@ -87,6 +87,20 @@ foreach ($pageFiles as $pageFile) {
     require_once $pagePath;
 }
 
+$ganaPage = $pagesDir . DIRECTORY_SEPARATOR . 'gana.php';
+if (!is_file($ganaPage)) {
+    foreach (scandir($pagesDir) ?: [] as $entry) {
+        if (strcasecmp($entry, 'gana.php') === 0 && is_file($pagesDir . DIRECTORY_SEPARATOR . $entry)) {
+            $ganaPage = $pagesDir . DIRECTORY_SEPARATOR . $entry;
+            break;
+        }
+    }
+}
+if (!is_file($ganaPage)) {
+    throw new RuntimeException('Required application file is missing: src/Pages/gana.php');
+}
+require_once $ganaPage;
+
 $route = currentRoute();
 
 if (handleAuthRoutes($route)) {
@@ -103,15 +117,18 @@ if ($route === '/') {
 }
 
 $handlers = [
-    'handleEntityRoute',
-    'handleInventoryRoute',
-    'handleGanaRoutes',
-    'handleFinanceRoutes',
-    'handleReportsRoute',
-    'handleSystemRoutes',
+    'handleEntityRoute' => 'src/Pages/entities.php',
+    'handleInventoryRoute' => 'src/Pages/inventory.php',
+    'handleGanaRoutes' => 'src/Pages/gana.php',
+    'handleFinanceRoutes' => 'src/Pages/finance.php',
+    'handleReportsRoute' => 'src/Pages/reports.php',
+    'handleSystemRoutes' => 'src/Pages/system.php',
 ];
 
-foreach ($handlers as $fn) {
+foreach ($handlers as $fn => $module) {
+    if (!function_exists($fn)) {
+        throw new RuntimeException('Application route handler could not be loaded: ' . $fn . ' (expected ' . $module . ').');
+    }
     if ($fn($route)) {
         exit;
     }
