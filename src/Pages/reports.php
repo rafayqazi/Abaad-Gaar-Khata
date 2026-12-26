@@ -10,6 +10,55 @@ function handleReportsRoute(string $route): bool
     if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         verifyCsrf();
         $action = $_POST['action'] ?? '';
+        if ($action === 'pay_supplier') {
+            $supplierId = trim((string)($_POST['supplier_id'] ?? ''));
+            $amount = max(0.0, (float)($_POST['amount'] ?? 0));
+            $date = trim((string)($_POST['payment_date'] ?? date('Y-m-d')));
+            $note = trim((string)($_POST['note'] ?? 'Supplier payment'));
+            $supplier = CsvStore::find('suppliers', $supplierId);
+            $supplierStats = Services::getAllSupplierStats();
+            $balance = max(0.0, (float)($supplierStats[$supplierId]['balance'] ?? 0));
+
+            if ($supplierId === '' || $supplier === null) {
+                setFlash('Supplier not found.', 'error');
+            } elseif ($amount <= 0) {
+                setFlash('Enter a valid payment amount.', 'error');
+            } elseif ($amount > $balance + 0.009) {
+                setFlash('Payment cannot exceed supplier payable balance of Rs. ' . number_format($balance, 2) . '.', 'error');
+            } else {
+                $payment = CsvStore::insert('payments', [
+                    'party_type' => 'supplier',
+                    'party_id' => $supplierId,
+                    'direction' => 'out',
+                    'amount' => (string)$amount,
+                    'payment_date' => $date,
+                    'reference_type' => 'settlement',
+                    'reference_id' => '',
+                    'account_type' => 'cash',
+                    'bank_account_id' => '',
+                    'note' => $note,
+                ]);
+                CsvStore::insert('cash_transactions', [
+                    'date' => $date,
+                    'type' => 'out',
+                    'amount' => (string)$amount,
+                    'account_type' => 'cash',
+                    'bank_account_id' => '',
+                    'category' => 'Supplier Payment',
+                    'party_name' => $supplier['name'] ?? '',
+                    'reference_type' => 'settlement',
+                    'reference_id' => (string)$payment['id'],
+                    'description' => $note,
+                    'created_by' => currentUser()['name'] ?? 'Admin',
+                ]);
+                setFlash('Supplier payment recorded.');
+            }
+            $periodRedirect = 'reports?tab=recpay&period=' . rawurlencode((string)($_POST['period'] ?? 'all'));
+            if (($_POST['period'] ?? '') === 'custom') {
+                $periodRedirect .= '&from=' . rawurlencode((string)($_POST['from'] ?? '')) . '&to=' . rawurlencode((string)($_POST['to'] ?? ''));
+            }
+            redirect($periodRedirect);
+        }
         if ($action === 'pay_transport_vehicle') {
             $transporterId = trim((string)($_POST['transporter_id'] ?? ''));
             $vehicleId = trim((string)($_POST['vehicle_id'] ?? ''));
@@ -57,7 +106,11 @@ function handleReportsRoute(string $route): bool
                 Services::syncGanaTransportPaymentLinks();
                 setFlash('Vehicle payment recorded.');
             }
-            redirect('reports?tab=recpay&period=' . rawurlencode((string)($_POST['period'] ?? 'all')));
+            $periodRedirect = 'reports?tab=recpay&period=' . rawurlencode((string)($_POST['period'] ?? 'all'));
+            if (($_POST['period'] ?? '') === 'custom') {
+                $periodRedirect .= '&from=' . rawurlencode((string)($_POST['from'] ?? '')) . '&to=' . rawurlencode((string)($_POST['to'] ?? ''));
+            }
+            redirect($periodRedirect);
         }
     }
 
@@ -180,8 +233,22 @@ function handleReportsRoute(string $route): bool
         echo '<h4>Receivables (Customers)</h4><div class="table-wrap" style="margin-bottom:16px"><table><thead><tr><th>Customer</th><th>Total Sales</th><th>Paid</th><th>Balance</th></tr></thead><tbody>';
         foreach ($custStats as $s) echo '<tr><td>' . h($s['customer']['name']) . '</td><td>' . h(money($s['sales_total'])) . '</td><td>' . h(money($s['paid_total'])) . '</td><td><strong>' . h(money($s['balance'])) . '</strong></td></tr>';
         echo '</tbody></table></div>';
-        echo '<h4>Payables (Farmers/Suppliers)</h4><div class="table-wrap"><table><thead><tr><th>Farmer</th><th>Total Purchased</th><th>Paid</th><th>Balance</th></tr></thead><tbody>';
-        foreach ($supStats as $s) echo '<tr><td>' . h($s['supplier']['name']) . '</td><td>' . h(money($s['purchase_total'])) . '</td><td>' . h(money($s['paid_total'])) . '</td><td><strong>' . h(money($s['balance'])) . '</strong></td></tr>';
+        echo '<h4>Payables (Farmers/Suppliers)</h4><div class="table-wrap"><table><thead><tr><th>Farmer</th><th>Total Purchased</th><th>Paid</th><th>Balance</th><th>Action</th></tr></thead><tbody>';
+        foreach ($supStats as $id => $s) {
+            $balance = max(0.0, (float)$s['balance']);
+            echo '<tr><td>' . h($s['supplier']['name']) . '</td><td>' . h(money($s['purchase_total'])) . '</td><td>' . h(money($s['paid_total'])) . '</td><td><strong>' . h(money($balance)) . '</strong></td>';
+            if ($balance > 0.009) {
+                $payJson = h(json_encode([
+                    'supplier_id' => (string)$id,
+                    'supplier_name' => (string)$s['supplier']['name'],
+                    'balance' => $balance,
+                ], JSON_UNESCAPED_UNICODE));
+                echo '<td><button type="button" class="btn-muted" onclick=\'openReportSupplierPay(' . $payJson . ')\'>' . Layout::icon('wallet', 14) . ' Pay</button></td>';
+            } else {
+                echo '<td><span class="badge green">Settled</span></td>';
+            }
+            echo '</tr>';
+        }
         echo '</tbody></table></div>';
         echo '<h4 style="margin-top:16px">Payables (Transporters/Vehicles)</h4><div class="table-wrap"><table><thead><tr><th>Transporter</th><th>Vehicle</th><th>Rent Earned</th><th>Paid</th><th>Balance</th><th>Action</th></tr></thead><tbody>';
         foreach ($transporterStats as $s) {
@@ -209,13 +276,33 @@ function handleReportsRoute(string $route): bool
             }
         }
         echo '</tbody></table></div>';
+        echo '<dialog class="modal" id="reportSupplierPayModal"><div class="modal-head"><h2 id="reportSupplierPayTitle">Pay Supplier</h2><button type="button" class="btn-icon" onclick="closeModal(this)">' . Layout::icon('x', 16) . '</button></div>';
+        echo '<form method="post"><input type="hidden" name="csrf" value="' . h(csrfToken()) . '"><input type="hidden" name="action" value="pay_supplier"><input type="hidden" name="period" value="' . h($range['period']) . '"><input type="hidden" name="from" value="' . h($range['from']) . '"><input type="hidden" name="to" value="' . h($range['to']) . '"><input type="hidden" name="supplier_id" id="reportSupplierPayId">';
+        echo '<div class="form-grid"><label>Amount (Rs.)<input type="number" step="0.01" min="0.01" name="amount" id="reportSupplierPayAmount" required></label><label>Date<input type="date" name="payment_date" value="' . h(date('Y-m-d')) . '" required></label></div>';
+        echo '<label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-weight:600;margin-top:-4px"><input type="checkbox" id="reportSupplierPayFull" style="width:auto;margin:0"> Pay in Full</label>';
+        echo '<label>Note<input type="text" name="note" value="Supplier payment"></label>';
+        echo '<div class="form-actions"><button type="button" class="btn-muted" onclick="closeModal(this)">Cancel</button><button type="submit" class="btn-primary">Record Payment</button></div></form></dialog>';
         echo '<dialog class="modal" id="reportTransportPayModal"><div class="modal-head"><h2 id="reportTransportPayTitle">Pay Transporter</h2><button type="button" class="btn-icon" onclick="closeModal(this)">' . Layout::icon('x', 16) . '</button></div>';
-        echo '<form method="post"><input type="hidden" name="csrf" value="' . h(csrfToken()) . '"><input type="hidden" name="action" value="pay_transport_vehicle"><input type="hidden" name="period" value="' . h($range['period']) . '"><input type="hidden" name="transporter_id" id="reportTransportPayTransporterId"><input type="hidden" name="vehicle_id" id="reportTransportPayVehicleId">';
+        echo '<form method="post"><input type="hidden" name="csrf" value="' . h(csrfToken()) . '"><input type="hidden" name="action" value="pay_transport_vehicle"><input type="hidden" name="period" value="' . h($range['period']) . '"><input type="hidden" name="from" value="' . h($range['from']) . '"><input type="hidden" name="to" value="' . h($range['to']) . '"><input type="hidden" name="transporter_id" id="reportTransportPayTransporterId"><input type="hidden" name="vehicle_id" id="reportTransportPayVehicleId">';
         echo '<div class="form-grid"><label>Amount (Rs.)<input type="number" step="0.01" min="0.01" name="amount" id="reportTransportPayAmount" required></label><label>Date<input type="date" name="payment_date" value="' . h(date('Y-m-d')) . '" required></label></div>';
         echo '<label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-weight:600;margin-top:-4px"><input type="checkbox" id="reportTransportPayFull" style="width:auto;margin:0"> Pay in Full</label>';
         echo '<label>Note<input type="text" name="note" value="Transport rent payment"></label>';
         echo '<div class="form-actions"><button type="button" class="btn-muted" onclick="closeModal(this)">Cancel</button><button type="submit" class="btn-primary">Record Payment</button></div></form></dialog>';
         echo '<script>
+function openReportSupplierPay(data){
+  var balance=parseFloat(data.balance||0)||0;
+  document.getElementById("reportSupplierPayId").value=data.supplier_id||"";
+  document.getElementById("reportSupplierPayTitle").textContent="Pay "+(data.supplier_name||"Supplier")+" — Balance Rs. "+balance.toLocaleString(undefined,{maximumFractionDigits:2});
+  var amount=document.getElementById("reportSupplierPayAmount");
+  var payFull=document.getElementById("reportSupplierPayFull");
+  amount.value="";
+  amount.max=balance.toFixed(2);
+  amount.setCustomValidity("");
+  payFull.checked=false;
+  payFull.onchange=function(){amount.value=payFull.checked&&balance>0?balance.toFixed(2):"";};
+  amount.oninput=function(){var value=parseFloat(amount.value||0)||0;amount.setCustomValidity(value>balance?"Payment cannot exceed supplier payable balance of Rs. "+balance.toLocaleString(undefined,{maximumFractionDigits:2}):"");};
+  openModal("reportSupplierPayModal");
+}
 function openReportTransportPay(data){
   var balance=parseFloat(data.balance||0)||0;
   document.getElementById("reportTransportPayTransporterId").value=data.transporter_id||"";

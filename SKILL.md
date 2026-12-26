@@ -96,6 +96,11 @@ AbadgarPortal/
 ### Cross-Module Ledgers (Full-Page Views)
 - **Farmers / Suppliers** (`/suppliers?view=ID`, `/farmers?view=ID`): Opening + Wheat Purchases + Gana/Cotton Purchases + Settlements.
 - **Customers / Mills** (`/customers?view=ID`): Opening + POS Sales + Gana/Cotton Mill Allocations (with proportional paid credit) + Receipts.
+- **Gana/Cotton Mill & Per-Mill Ledgers (`/gana-sale`, `/gana-sale?view=MILL_ID`)**:
+  - `mills.csv` stores individual Mills (e.g. Chambar Sugar Mill, Al-Noor Sugar Mill).
+  - `/gana-sale` displays Mill cards (Add/Edit/Delete Mill, View Ledger) just like Transporters (`/vehicles`).
+  - `/gana-purchase` has a **Mill (Destination)** (`mill_id`) selector; `syncGanaMillEntries()` links every Gana/Cotton purchase entry to that Mill's `mill_id`.
+  - `/gana-sale?view=MILL_ID` opens that Mill's dedicated full-page inward/outward ledger with KPIs, deliveries table, payment receipts (`party_type = 'mill'`), and `Receive in Full` modal.
 - **Vehicles / Transporters** (`/vehicles?view=ID`):
   - Two-level hierarchy: **Transporters** (`transporters.csv`, e.g. Arbaz Khan, Hassan) → multiple **Vehicles** (`vehicles.csv` with `transporter_id`, e.g. Truck, Tractor + Registration Number).
   - `/vehicles` lists Transporter parties; clicking a Transporter opens their full-page Khata where you can add/edit/delete their vehicles, view all trips across all their vehicles, and record payments (`pay_transporter`).
@@ -111,6 +116,7 @@ AbadgarPortal/
 1. **Atomic CSV Writes**: `CsvStore::write()` writes to a `.tmp` file with `flock(LOCK_EX)` and atomically `rename()`s over the target. Never concatenate CSV strings manually; always use `fgetcsv`/`fputcsv`.
 2. **Soft Delete, Recycle Bin & Delete Protection (`Services::canDelete`)**:
    - Deleting records calls `CsvStore::softDelete()`, storing the original JSON in `deleted_records.csv` for restore or purge.
+   - **Gana Purchase Single-Source-of-Truth Protection**: Entries created by `/gana-purchase` (which flow into Supplier, Transporter, and Mill ledgers) **cannot be edited or deleted** from Supplier, Transporter, or Mill ledgers — they can only be edited/deleted from `/gana-purchase` itself. Standalone ledger payments/settlements remain editable and deletable in their respective ledgers.
    - **Balance-Based Delete Protection (`Services::canDelete`)**: Deletion is blocked with an error toast **only when pending baqaya jaat / non-zero balance or active obligation exists**; if everything is settled (`Balance = Rs. 0` / `Stock = 0`), deletion is allowed:
      - **Transporters / Vehicles / Farmers / Suppliers / Customers / Bank Accounts**: Blocked if `abs(balance) > 0.01`. Allowed when `balance === 0`.
      - **Products**: Blocked if `abs(stock) > 0.01`. Allowed when `stock === 0`.

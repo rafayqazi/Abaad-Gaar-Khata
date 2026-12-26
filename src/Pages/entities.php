@@ -68,17 +68,7 @@ function handleEntityRoute(string $route): bool
             redirect($slug);
         } elseif ($action === 'add_vehicle' && $table === 'transporters') {
             $tid = trim((string)($_POST['transporter_id'] ?? ''));
-            $vName = trim((string)($_POST['name'] ?? ''));
-            if ($tid !== '' && $vName !== '') {
-                CsvStore::insert('vehicles', [
-                    'transporter_id' => $tid,
-                    'name' => $vName,
-                    'registration_number' => trim((string)($_POST['registration_number'] ?? '')),
-                    'description' => trim((string)($_POST['description'] ?? '')),
-                    'color' => trim((string)($_POST['color'] ?? '#059669')),
-                ]);
-                setFlash('Vehicle added to transporter.');
-            }
+            setFlash('Vehicles can only be added while creating or editing a Gana purchase.', 'error');
             redirect('vehicles?view=' . $tid);
         } elseif ($action === 'update_vehicle' && $table === 'transporters') {
             $tid = trim((string)($_POST['transporter_id'] ?? ''));
@@ -96,20 +86,19 @@ function handleEntityRoute(string $route): bool
             $tripType = trim((string)($_POST['trip_type'] ?? ''));
             $tripId = trim((string)($_POST['trip_id'] ?? ''));
             $ledgerId = trim((string)($_POST['ledger_id'] ?? ''));
-            if ($tripId !== '') {
-                if ($tripType === 'gana') {
-                    CsvStore::softDelete('gana_purchases', $tripId, '', currentUser()['name'] ?? 'Admin', 'Deleted from transporter ledger');
-                    CsvStore::deleteWhere('gana_purchase_suppliers', fn($r) => (string)($r['gana_purchase_id'] ?? '') === $tripId);
-                    CsvStore::deleteWhere('inventory_movements', fn($r) => ($r['reference_type'] ?? '') === 'gana_purchase' && (string)($r['reference_id'] ?? '') === $tripId);
-                    CsvStore::deleteWhere('cash_transactions', fn($r) => ($r['reference_type'] ?? '') === 'gana_purchase' && (string)($r['reference_id'] ?? '') === $tripId);
-                    CsvStore::deleteWhere('payments', fn($r) => ($r['reference_type'] ?? '') === 'gana_purchase' && (string)($r['reference_id'] ?? '') === $tripId);
-                    CsvStore::deleteWhere('gana_mill_entries', fn($r) => (string)($r['gana_purchase_id'] ?? '') === $tripId);
+            if ($tripType === 'gana') {
+                if (Services::deleteGanaPurchaseCascade($tripId)) {
+                    setFlash('Gana purchase and linked records deleted.');
                 } else {
-                    CsvStore::softDelete('purchase_invoices', $tripId, '', currentUser()['name'] ?? 'Admin', 'Deleted from transporter ledger');
-                    CsvStore::deleteWhere('purchase_items', fn($r) => (string)($r['purchase_id'] ?? '') === $tripId);
-                    CsvStore::deleteWhere('inventory_movements', fn($r) => ($r['reference_type'] ?? '') === 'purchase' && (string)($r['reference_id'] ?? '') === $tripId);
-                    CsvStore::deleteWhere('cash_transactions', fn($r) => ($r['reference_type'] ?? '') === 'purchase' && (string)($r['reference_id'] ?? '') === $tripId);
+                    setFlash('Gana purchase not found.', 'error');
                 }
+                redirect($slug . '?view=' . $ledgerId);
+            }
+            if ($tripId !== '') {
+                CsvStore::softDelete('purchase_invoices', $tripId, '', currentUser()['name'] ?? 'Admin', 'Deleted from transporter ledger');
+                CsvStore::deleteWhere('purchase_items', fn($r) => (string)($r['purchase_id'] ?? '') === $tripId);
+                CsvStore::deleteWhere('inventory_movements', fn($r) => ($r['reference_type'] ?? '') === 'purchase' && (string)($r['reference_id'] ?? '') === $tripId);
+                CsvStore::deleteWhere('cash_transactions', fn($r) => ($r['reference_type'] ?? '') === 'purchase' && (string)($r['reference_id'] ?? '') === $tripId);
                 Services::reconcileLinkedFinancialRecords();
                 setFlash('Transport trip entry deleted.');
             }
@@ -122,8 +111,8 @@ function handleEntityRoute(string $route): bool
                 setFlash($blockReason, 'error');
                 redirect('vehicles?view=' . $tid);
             }
-            if (CsvStore::softDelete('vehicles', $vid, '', currentUser()['name'] ?? 'Admin', 'Deleted vehicle from transporter')) {
-                setFlash('Vehicle moved to Recycle Bin.');
+            if (CsvStore::update('vehicles', $vid, ['active' => '0'])) {
+                setFlash('Vehicle archived. Trips and payment history were preserved.');
             }
             redirect('vehicles?view=' . $tid);
         } elseif ($action === 'edit_ledger_payment') {
@@ -274,8 +263,12 @@ function handleEntityRoute(string $route): bool
                     : ($tr['name'] ?? 'Transporter');
                 $stats = Services::getAllTransporterStats();
                 $balance = max(0.0, (float)($stats[$tid]['balance'] ?? 0));
+                if ($partyType === 'vehicle') {
+                    $vehicleStats = Services::getAllVehicleStats();
+                    $balance = max(0.0, (float)($vehicleStats[$vid]['balance'] ?? 0));
+                }
                 if ($amt > $balance + 0.009) {
-                    setFlash('Payment cannot exceed transporter balance of Rs. ' . number_format($balance, 2) . '.', 'error');
+                    setFlash('Payment cannot exceed ' . ($partyType === 'vehicle' ? 'vehicle' : 'transporter') . ' balance of Rs. ' . number_format($balance, 2) . '.', 'error');
                     redirect('vehicles?view=' . $tid);
                 }
                 CsvStore::insert('payments', [
@@ -394,7 +387,7 @@ function handleEntityRoute(string $route): bool
                     'balance' => (float)($ledgerTransportStats['balance'] ?? 0),
                     'vehicles' => $ledgerTransportStats['vehicles'] ?? [],
                 ], JSON_UNESCAPED_UNICODE));
-                $ledgerActions = '<a href="' . h($slug) . '" class="btn-muted">← Back</a><button type="button" class="btn-primary" onclick=\'openTransportPay(' . $ledgerPayJson . ')\'>' . Layout::icon('wallet', 16) . ' Payment</button><button type="button" class="btn-primary" onclick="openModal(\'addTransVehModal\')">' . Layout::icon('plus', 15) . ' Add Vehicle</button><button type="button" class="btn-muted" onclick="window.print()">' . Layout::icon('printer', 16) . ' Print Ledger</button>';
+                $ledgerActions = '<a href="' . h($slug) . '" class="btn-muted">← Back</a><button type="button" class="btn-primary" onclick=\'openTransportPay(' . $ledgerPayJson . ')\'>' . Layout::icon('wallet', 16) . ' Make Payment</button><button type="button" class="btn-muted" onclick="window.print()">' . Layout::icon('printer', 16) . ' Print Ledger</button>';
             }
             if ($table === 'suppliers') {
                 $ledgerSupplierStats = Services::getAllSupplierStats()[$viewId] ?? ['balance' => 0];
@@ -422,6 +415,44 @@ function handleEntityRoute(string $route): bool
             echo '<script>function openLedgerPaymentEdit(payment, ledgerId){document.getElementById("ledgerPaymentId").value=payment.id||"";document.getElementById("ledgerPaymentDate").value=payment.payment_date||"";document.getElementById("ledgerPaymentAmount").value=payment.amount||"0";document.getElementById("ledgerPaymentNote").value=payment.note||"";openModal("ledgerPaymentEditModal");}</script>';
 
             if ($table === 'suppliers') {
+                echo '<dialog class="modal" id="supplierPayModal"><div class="modal-head"><h2 id="supplierPayTitle">Make ' . h($cfg['singular']) . ' Payment</h2><button type="button" class="btn-icon" onclick="closeModal(this)">' . Layout::icon('x', 16) . '</button></div>';
+                echo '<form method="post"><input type="hidden" name="csrf" value="' . h(csrfToken()) . '"><input type="hidden" name="action" value="pay_supplier"><input type="hidden" name="supplier_id" id="supplierPayId">';
+                echo '<div class="form-grid"><label>Amount (Rs.)<input type="number" step="0.01" min="0.01" name="amount" id="supplierPayAmount" required></label><label>Date<input type="date" name="payment_date" value="' . h(date('Y-m-d')) . '" required></label></div>';
+                echo '<label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-weight:600;margin-top:-4px"><input type="checkbox" id="supplierPayFull" style="width:auto;margin:0"> Pay in Full</label>';
+                echo '<div id="supplierPayWarning" style="display:none;color:#b91c1c;font-size:13px"></div>';
+                echo '<label>Note<input type="text" name="note" value="' . h($cfg['singular']) . ' payment"></label>';
+                echo '<div class="form-actions"><button type="button" class="btn-muted" onclick="closeModal(this)">Cancel</button><button type="submit" class="btn-primary">Record Payment</button></div></form></dialog>';
+                echo '<script>
+function openSupplierPay(data) {
+  var balance = parseFloat(data.balance || 0) || 0;
+  document.getElementById("supplierPayId").value = data.id || "";
+  document.getElementById("supplierPayTitle").textContent = "Make Payment to " + (data.name || "' . h($cfg['singular']) . '") + " — Balance Rs. " + balance.toLocaleString(undefined,{maximumFractionDigits:2});
+  var amount = document.getElementById("supplierPayAmount");
+  var payFull = document.getElementById("supplierPayFull");
+  var warning = document.getElementById("supplierPayWarning");
+  amount.value = "";
+  amount.max = balance.toFixed(2);
+  amount.setCustomValidity("");
+  payFull.checked = false;
+  warning.style.display = "none";
+  payFull.onchange = function() {
+    amount.value = payFull.checked && balance > 0 ? balance.toFixed(2) : "";
+    amount.dispatchEvent(new Event("input"));
+  };
+  amount.oninput = function() {
+    var value = parseFloat(amount.value || 0) || 0;
+    if (value > balance) {
+      amount.setCustomValidity("Payment cannot exceed payable balance of Rs. " + balance.toLocaleString(undefined,{maximumFractionDigits:2}));
+      warning.textContent = "Warning: amount exceeds payable balance by Rs. " + (value - balance).toLocaleString(undefined,{maximumFractionDigits:2});
+      warning.style.display = "block";
+    } else {
+      amount.setCustomValidity("");
+      warning.style.display = "none";
+    }
+  };
+  openModal("supplierPayModal");
+}
+</script>';
                 $st = $supplierStats[$viewId] ?? ['opening' => 0, 'purchase_total' => 0, 'paid_total' => 0, 'balance' => 0];
                 $pRows = array_filter(CsvStore::read('purchase_invoices'), fn($p) => (string)($p['supplier_id'] ?? '') === $viewId);
                 $gRows = array_filter(CsvStore::read('gana_purchase_suppliers'), fn($g) => (string)($g['supplier_id'] ?? '') === $viewId);
@@ -443,7 +474,7 @@ function handleEntityRoute(string $route): bool
                 foreach ($gRows as $g) {
                     $gp = $gpMap[(string)($g['gana_purchase_id'] ?? '')] ?? [];
                     echo '<tr><td><strong>' . h($gp['invoice_number'] ?? 'GAN') . '</strong></td><td>Gana Purchase</td><td>' . h($gp['purchase_date'] ?? '') . '</td><td>' . number_format((float)$g['net_kg'], 0) . ' kg</td><td>' . h(money($g['amount'])) . '</td><td>' . h(money($g['paid_amount'])) . '</td>';
-                    echo '<td class="no-print" style="display:flex;gap:6px"><a href="gana-purchase" class="btn-icon" title="Edit Purchase">' . Layout::icon('edit', 14) . '</a><form method="post" data-confirm="Delete this Gana purchase entry?" style="display:inline"><input type="hidden" name="csrf" value="' . h(csrfToken()) . '"><input type="hidden" name="action" value="delete_ledger_trip"><input type="hidden" name="ledger_id" value="' . h($viewId) . '"><input type="hidden" name="trip_type" value="gana"><input type="hidden" name="trip_id" value="' . h($g['gana_purchase_id'] ?? '') . '"><button class="btn-icon danger" title="Delete Purchase">' . Layout::icon('trash2', 14) . '</button></form></td></tr>';
+                    echo '<td class="no-print"><a href="gana-purchase" class="btn-icon" title="Edit / Delete in Gana Purchase">' . Layout::icon('edit', 14) . '</a></td></tr>';
                 }
                 foreach ($payRows as $pay) {
                     $payJson = h(json_encode($pay, JSON_UNESCAPED_UNICODE));
@@ -484,8 +515,8 @@ function handleEntityRoute(string $route): bool
                 if (empty($sRows) && empty($gaRows) && empty($payRows)) echo '<tr><td colspan="7" style="text-align:center;color:var(--muted)">No ledger entries yet.</td></tr>';
                 echo '</tbody></table></div></section>';
             } elseif ($table === 'transporters') {
-                $ts = $transporterStats[$viewId] ?? ['vehicles' => [], 'vehicle_count' => 0, 'trips' => 0, 'total_kg' => 0, 'rent_total' => 0, 'paid_total' => 0, 'balance' => 0];
-                $tVehs = $ts['vehicles'];
+                $ts = $transporterStats[$viewId] ?? ['vehicles' => [], 'all_vehicles' => [], 'vehicle_count' => 0, 'trips' => 0, 'total_kg' => 0, 'rent_total' => 0, 'paid_total' => 0, 'balance' => 0];
+                $tVehs = $ts['all_vehicles'] ?? $ts['vehicles'];
                 $vIds = array_map(fn($v) => (string)$v['id'], $tVehs);
                 $vMap = Services::indexBy($tVehs);
                 $vPur = array_filter($purchases, fn($p) => (string)($p['transporter_id'] ?? '') === $viewId || ((string)($p['transporter_id'] ?? '') === '' && in_array((string)($p['vehicle_id'] ?? ''), $vIds, true)));
@@ -517,7 +548,7 @@ function handleEntityRoute(string $route): bool
                     $vn = $vn !== '' ? $vn : '—';
                     $gpPaid = (float)($gp['transport_rent_paid'] ?? 0);
                     echo '<tr><td><strong>' . h($gp['invoice_number']) . '</strong></td><td>' . storeLabel('Gana Purchase', 'Cotton Purchase') . '</td><td>' . h($vn) . '</td><td>Composite</td><td>' . h($gp['purchase_date']) . '</td><td>' . number_format((float)$gp['total_gross_kg'], 0) . ' kg</td><td>' . h(money($gp['transport_rent'] ?? 0)) . ' / <strong>' . h(money($gpPaid)) . '</strong></td>';
-                    echo '<td class="no-print" style="display:flex;gap:6px"><a href="gana-purchase" class="btn-icon" title="Edit in Gana Purchase">' . Layout::icon('edit', 14) . '</a><form method="post" data-confirm="Delete this transport trip entry?" style="display:inline"><input type="hidden" name="csrf" value="' . h(csrfToken()) . '"><input type="hidden" name="action" value="delete_ledger_trip"><input type="hidden" name="ledger_id" value="' . h($viewId) . '"><input type="hidden" name="trip_type" value="gana"><input type="hidden" name="trip_id" value="' . h($gp['id']) . '"><button class="btn-icon danger" title="Delete Trip">' . Layout::icon('trash2', 14) . '</button></form></td></tr>';
+                    echo '<td class="no-print"><a href="gana-purchase" class="btn-icon" title="Edit / Delete in Gana Purchase">' . Layout::icon('edit', 14) . '</a></td></tr>';
                 }
                 foreach ($vPays as $pay) {
                     $payJson = h(json_encode($pay, JSON_UNESCAPED_UNICODE));
@@ -529,52 +560,38 @@ function handleEntityRoute(string $route): bool
                 if (empty($vPur) && empty($vGana) && empty($vPays)) echo '<tr><td colspan="8" style="text-align:center;color:var(--muted)">No trips or payments recorded yet.</td></tr>';
                 echo '</tbody></table></div></section>';
 
-                // Vehicles under this Transporter — shown below ledger and payment sections
-                echo '<section class="panel" style="margin-bottom:18px"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px"><h3 style="margin:0">' . h($viewRec['name']) . ' — Vehicles (' . count($tVehs) . ')</h3><button type="button" class="btn-primary no-print" onclick="openModal(\'addTransVehModal\')">' . Layout::icon('plus', 15) . ' Add Vehicle</button></div>';
-                if (empty($tVehs)) {
-                    echo '<div class="empty-state">No vehicles added under this transporter yet. Click "Add Vehicle" to add trucks, tractors, etc.</div>';
+                $activeTVehicles = array_values(array_filter($tVehs, fn($tv) => (string)($tv['active'] ?? '1') !== '0'));
+                echo '<section class="panel" style="margin-bottom:18px"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px"><h3 style="margin:0">' . h($viewRec['name']) . ' — Vehicles (' . count($activeTVehicles) . ')</h3></div>';
+                if (empty($activeTVehicles)) {
+                    echo '<div class="empty-state">No vehicles are recorded under this transporter yet. Add the vehicle from the Gana Purchase screen.</div>';
                 } else {
                     echo '<div class="table-wrap"><table><thead><tr><th>Vehicle Name</th><th>Vehicle Number</th><th>Notes</th><th class="no-print">Actions</th></tr></thead><tbody>';
-                    foreach ($tVehs as $tv) {
-                        $tvJson = h(json_encode($tv, JSON_UNESCAPED_UNICODE));
+                    foreach ($activeTVehicles as $tv) {
                         echo '<tr><td><strong>' . h($tv['name']) . '</strong></td><td><span class="badge gray">' . h($tv['registration_number'] ?: 'No Number') . '</span></td><td>' . h($tv['description'] ?: '—') . '</td>';
-                        echo '<td class="no-print" style="display:flex;gap:6px"><button type="button" class="btn-icon" title="Edit Vehicle" onclick=\'openEditTransVeh(' . $tvJson . ')\'>' . Layout::icon('edit', 14) . '</button>';
+                        echo '<td class="no-print" style="display:flex;gap:6px">';
                         $tvStats = Services::getAllVehicleStats()[(string)$tv['id']] ?? null;
                         $tvBalance = $tvStats ? (float)$tvStats['balance'] : 0.0;
                         $tvDeleteBlocked = $tvBalance > 0.009;
-                        echo '<form method="post" data-confirm="' . ($tvDeleteBlocked ? 'Cannot delete: clear this vehicle transport payable first.' : 'Delete this vehicle from transporter?') . '" style="display:inline"><input type="hidden" name="csrf" value="' . h(csrfToken()) . '"><input type="hidden" name="action" value="delete_vehicle"><input type="hidden" name="transporter_id" value="' . h($viewId) . '"><input type="hidden" name="vehicle_id" value="' . h($tv['id']) . '"><button type="submit" class="btn-icon danger" title="' . ($tvDeleteBlocked ? h('Payable: ' . money($tvBalance) . ' - clear it first') : 'Delete Vehicle') . '"' . ($tvDeleteBlocked ? ' disabled style="opacity:.45;cursor:not-allowed"' : '') . '>' . Layout::icon('trash2', 14) . '</button></form></td></tr>';
+                        echo '<form method="post" data-confirm="' . ($tvDeleteBlocked ? 'Cannot delete: clear this vehicle transport payable first.' : 'Archive this vehicle and preserve trip/payment history?') . '" style="display:inline"><input type="hidden" name="csrf" value="' . h(csrfToken()) . '"><input type="hidden" name="action" value="delete_vehicle"><input type="hidden" name="transporter_id" value="' . h($viewId) . '"><input type="hidden" name="vehicle_id" value="' . h($tv['id']) . '"><button type="submit" class="btn-icon danger" title="' . ($tvDeleteBlocked ? h('Payable: ' . money($tvBalance) . ' - clear it first') : 'Archive Vehicle') . '"' . ($tvDeleteBlocked ? ' disabled style="opacity:.45;cursor:not-allowed"' : '') . '>' . Layout::icon('trash2', 14) . '</button></form></td></tr>';
                     }
                     echo '</tbody></table></div>';
                 }
                 echo '</section>';
 
-                // Add & Edit Vehicle Modals for this Transporter
-                echo '<dialog class="modal" id="addTransVehModal"><div class="modal-head"><h2>Add Vehicle to ' . h($viewRec['name']) . '</h2><button type="button" class="btn-icon" onclick="closeModal(this)">' . Layout::icon('x', 16) . '</button></div>';
-                echo '<form method="post"><input type="hidden" name="csrf" value="' . h(csrfToken()) . '"><input type="hidden" name="action" value="add_vehicle"><input type="hidden" name="transporter_id" value="' . h($viewId) . '">';
-                echo '<div class="form-grid"><label>Vehicle Name (e.g. Truck, Tractor)<input type="text" name="name" required></label><label>Vehicle Number (e.g. TLY-1122)<input type="text" name="registration_number" required></label></div>';
-                echo '<label>Notes<input type="text" name="description"></label>';
-                echo '<div class="form-actions"><button type="button" class="btn-muted" onclick="closeModal(this)">Cancel</button><button type="submit" class="btn-primary">Add Vehicle</button></div></form></dialog>';
-
-                echo '<dialog class="modal" id="editTransVehModal"><div class="modal-head"><h2>Edit Vehicle</h2><button type="button" class="btn-icon" onclick="closeModal(this)">' . Layout::icon('x', 16) . '</button></div>';
-                echo '<form method="post"><input type="hidden" name="csrf" value="' . h(csrfToken()) . '"><input type="hidden" name="action" value="update_vehicle"><input type="hidden" name="transporter_id" value="' . h($viewId) . '"><input type="hidden" name="vehicle_id" id="etv_id">';
-                echo '<div class="form-grid"><label>Vehicle Name<input type="text" name="name" id="etv_name" required></label><label>Vehicle Number<input type="text" name="registration_number" id="etv_reg" required></label></div>';
-                echo '<label>Notes<input type="text" name="description" id="etv_desc"></label>';
-                echo '<div class="form-actions"><button type="button" class="btn-muted" onclick="closeModal(this)">Cancel</button><button type="submit" class="btn-primary">Save Vehicle</button></div></form></dialog>';
                 echo '<dialog class="modal" id="transportPayModal"><div class="modal-head"><h2 id="transportPayTitle">Record Payment</h2><button type="button" class="btn-icon" onclick="closeModal(this)">' . Layout::icon('x', 16) . '</button></div>';
                 echo '<form method="post"><input type="hidden" name="csrf" value="' . h(csrfToken()) . '"><input type="hidden" name="action" value="pay_transporter"><input type="hidden" name="id" id="transportPayId">';
                 echo '<div class="form-grid"><label>Vehicle<select name="vehicle_id" id="transportPayVehicle" required><option value="">Select Vehicle</option>';
-                foreach ($tVehs as $tv) {
+                foreach ($activeTVehicles as $tv) {
                     $vBal = (float)($tv['balance'] ?? 0);
                     $vLbl = ($tv['registration_number'] ?: $tv['name']) . ($vBal > 0.01 ? ' — Due: ' . money($vBal) : ' — Settled (Rs. 0)');
                     echo '<option value="' . h($tv['id']) . '" data-balance="' . h((string)$vBal) . '"' . ($vBal <= 0.01 ? ' disabled' : '') . '>' . h($vLbl) . '</option>';
                 }
-                echo '</select></label><label>Amount (Rs.)<input type="number" step="0.01" min="0.01" name="amount" id="transportPayAmount" required></label></div>';
+                echo '</select></label><label>Amount (Rs.)<input type="number" step="0.01" min="0.01" name="amount" id="transportPayAmount" disabled required></label></div>';
                 echo '<label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-weight:600;margin-top:-4px"><input type="checkbox" id="transportPayFull" style="width:auto;margin:0"> Pay in Full</label>';
                 echo '<div id="transportPayWarning" style="display:none;color:#b91c1c;font-size:13px"></div>';
                 echo '<div class="form-grid"><label>Date<input type="date" name="payment_date" value="' . h(date('Y-m-d')) . '" required></label><label>Note<input type="text" name="note" value="Transport rent payment"></label></div>';
                 echo '<div class="form-actions"><button type="button" class="btn-muted" onclick="closeModal(this)">Cancel</button><button type="submit" class="btn-primary">Record Payment</button></div></form></dialog>';
                 echo '<script>
-function openEditTransVeh(v){document.getElementById("etv_id").value=v.id||"";document.getElementById("etv_name").value=v.name||"";document.getElementById("etv_reg").value=v.registration_number||"";document.getElementById("etv_desc").value=v.description||"";openModal("editTransVehModal");}
 function openTransportPay(data){
   var balance=parseFloat(data.balance||0)||0;
   document.getElementById("transportPayId").value=data.id||"";
@@ -595,26 +612,38 @@ function openTransportPay(data){
   }
   var amount=document.getElementById("transportPayAmount");
   var payFull=document.getElementById("transportPayFull");
+  var warning=document.getElementById("transportPayWarning");
   amount.value="";
-  amount.max=balance.toFixed(2);
+  amount.disabled=true;
+  amount.removeAttribute("max");
   amount.setCustomValidity("");
   if(payFull) payFull.checked=false;
-  var warning=document.getElementById("transportPayWarning");
-  warning.style.display="none";
-  function applyFull(){
-    if(!payFull || !payFull.checked) return;
+  if(warning) warning.style.display="none";
+  function updateVehicleSelection(){
     var opt=sel && sel.options[sel.selectedIndex];
-    var targetBal=opt && opt.value ? (parseFloat(opt.getAttribute("data-balance")||0)||0) : balance;
-    amount.value=targetBal>0?targetBal.toFixed(2):"";
+    var targetBal=opt && opt.value ? (parseFloat(opt.getAttribute("data-balance")||0)||0) : 0;
+    if(!opt || !opt.value || targetBal<=0){
+      amount.disabled=true;
+      amount.value="";
+      amount.removeAttribute("max");
+      amount.setCustomValidity("");
+      if(warning) warning.style.display="none";
+      return;
+    }
+    amount.disabled=false;
+    amount.max=targetBal.toFixed(2);
+    amount.value=payFull && payFull.checked ? targetBal.toFixed(2) : "";
     amount.dispatchEvent(new Event("input"));
   }
-  if(payFull) payFull.onchange=applyFull;
-  if(sel) sel.onchange=applyFull;
+  if(payFull) payFull.onchange=updateVehicleSelection;
+  if(sel) sel.onchange=updateVehicleSelection;
   amount.oninput=function(){
     var value=parseFloat(amount.value||0)||0;
-    if(value>balance){
-      amount.setCustomValidity("Payment cannot exceed Balance Due of Rs. "+balance.toLocaleString(undefined,{maximumFractionDigits:2}));
-      warning.textContent="Warning: amount exceeds Balance Due by Rs. "+(value-balance).toLocaleString(undefined,{maximumFractionDigits:2});
+    var opt=sel && sel.options[sel.selectedIndex];
+    var vehicleBalance=opt && opt.value ? (parseFloat(opt.getAttribute("data-balance")||0)||0) : 0;
+    if(value>vehicleBalance){
+      amount.setCustomValidity("Payment cannot exceed vehicle Balance Due of Rs. "+vehicleBalance.toLocaleString(undefined,{maximumFractionDigits:2}));
+      warning.textContent="Warning: amount exceeds vehicle Balance Due by Rs. "+(value-vehicleBalance).toLocaleString(undefined,{maximumFractionDigits:2});
       warning.style.display="block";
     }else{
       amount.setCustomValidity("");
@@ -751,7 +780,7 @@ function openTransportPay(data){
     if ($table === 'transporters') {
         echo '<dialog class="modal" id="transportPayModal"><div class="modal-head"><h2 id="transportPayTitle">Pay Transporter</h2><button type="button" class="btn-icon" onclick="closeModal(this)">' . Layout::icon('x', 16) . '</button></div>';
         echo '<form method="post"><input type="hidden" name="csrf" value="' . h(csrfToken()) . '"><input type="hidden" name="action" value="pay_transporter"><input type="hidden" name="id" id="transportPayId">';
-        echo '<div class="form-grid"><label>Vehicle<select name="vehicle_id" id="transportPayVehicle" required><option value="">Select Vehicle</option></select></label><label>Amount (Rs.)<input type="number" step="0.01" min="0.01" name="amount" id="transportPayAmount" required></label></div>';
+        echo '<div class="form-grid"><label>Vehicle<select name="vehicle_id" id="transportPayVehicle" required><option value="">Select Vehicle</option></select></label><label>Amount (Rs.)<input type="number" step="0.01" min="0.01" name="amount" id="transportPayAmount" disabled required></label></div>';
         echo '<label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-weight:600;margin-top:-4px"><input type="checkbox" id="transportPayFull" style="width:auto;margin:0"> Pay in Full</label>';
         echo '<div id="transportPayWarning" style="display:none;color:#b91c1c;font-size:13px"></div>';
         echo '<div class="form-grid"><label>Date<input type="date" name="payment_date" value="' . h(date('Y-m-d')) . '" required></label><label>Note<input type="text" name="note" value="Transport rent payment"></label></div>';
@@ -823,25 +852,37 @@ function openTransportPay(data) {
   var amount = document.getElementById("transportPayAmount");
   var payFull = document.getElementById("transportPayFull");
   amount.value = "";
-  amount.max = balance.toFixed(2);
+  amount.disabled = true;
+  amount.removeAttribute("max");
   amount.setCustomValidity("");
   if (payFull) payFull.checked = false;
   document.getElementById("transportPayWarning").style.display = "none";
-  function applyFull() {
-    if (!payFull || !payFull.checked) return;
+  function updateVehicleSelection() {
     var opt = vehicleSelect.options[vehicleSelect.selectedIndex];
-    var targetBal = opt && opt.value ? (parseFloat(opt.getAttribute("data-balance") || 0) || 0) : balance;
-    amount.value = targetBal > 0 ? targetBal.toFixed(2) : "";
+    var targetBal = opt && opt.value ? (parseFloat(opt.getAttribute("data-balance") || 0) || 0) : 0;
+    if (!opt || !opt.value || targetBal <= 0) {
+      amount.disabled = true;
+      amount.value = "";
+      amount.removeAttribute("max");
+      amount.setCustomValidity("");
+      document.getElementById("transportPayWarning").style.display = "none";
+      return;
+    }
+    amount.disabled = false;
+    amount.max = targetBal.toFixed(2);
+    amount.value = payFull && payFull.checked ? targetBal.toFixed(2) : "";
     amount.dispatchEvent(new Event("input"));
   }
-  if (payFull) payFull.onchange = applyFull;
-  vehicleSelect.onchange = applyFull;
+  if (payFull) payFull.onchange = updateVehicleSelection;
+  vehicleSelect.onchange = updateVehicleSelection;
   amount.oninput = function() {
     var warning = document.getElementById("transportPayWarning");
     var value = parseFloat(amount.value || 0) || 0;
-    if (value > balance) {
-      amount.setCustomValidity("Payment cannot exceed Balance Due of Rs. " + balance.toLocaleString(undefined,{maximumFractionDigits:2}));
-      warning.textContent = "Warning: amount exceeds Balance Due by Rs. " + (value - balance).toLocaleString(undefined,{maximumFractionDigits:2});
+    var opt = vehicleSelect.options[vehicleSelect.selectedIndex];
+    var vehicleBalance = opt && opt.value ? (parseFloat(opt.getAttribute("data-balance") || 0) || 0) : 0;
+    if (value > vehicleBalance) {
+      amount.setCustomValidity("Payment cannot exceed vehicle Balance Due of Rs. " + vehicleBalance.toLocaleString(undefined,{maximumFractionDigits:2}));
+      warning.textContent = "Warning: amount exceeds vehicle Balance Due by Rs. " + (value - vehicleBalance).toLocaleString(undefined,{maximumFractionDigits:2});
       warning.style.display = "block";
     } else {
       amount.setCustomValidity("");

@@ -363,7 +363,23 @@ final class Services
             ]);
         }
 
-        foreach (CsvStore::read('gana_mill_entries') as $entry) {
+        $millEntries = CsvStore::read('gana_mill_entries');
+        $millUpdated = false;
+        foreach ($millEntries as &$entry) {
+            $millAmt = (float)($entry['mill_amount'] ?? 0);
+            $recAmt = (float)($entry['received_amount'] ?? 0);
+            if ($millAmt > 0 && $recAmt <= 0.009 && ($entry['status'] ?? 'Pending') === 'Pending') {
+                $entry['received_amount'] = (string)$millAmt;
+                $entry['status'] = 'Received';
+                $millUpdated = true;
+            }
+        }
+        unset($entry);
+        if ($millUpdated) {
+            CsvStore::write('gana_mill_entries', $millEntries);
+        }
+
+        foreach ($millEntries as $entry) {
             $received = (float)($entry['received_amount'] ?? 0);
             if ($received <= 0) {
                 continue;
@@ -614,6 +630,46 @@ final class Services
         }
     }
 
+    public static function getAllMillStats(): array
+    {
+        $mills = CsvStore::read('mills');
+        $entries = CsvStore::read('gana_mill_entries');
+        $payments = CsvStore::read('payments');
+
+        $stats = [];
+        foreach ($mills as $m) {
+            $mid = (string)$m['id'];
+            $count = 0;
+            $netKg = 0.0;
+            $millTotal = 0.0;
+            $receivedTotal = 0.0;
+
+            foreach ($entries as $e) {
+                if ((string)($e['mill_id'] ?? '') === $mid) {
+                    $count++;
+                    $netKg += (float)($e['net_kg'] ?? 0);
+                    $millTotal += (float)($e['mill_amount'] ?? 0);
+                    $receivedTotal += (float)($e['received_amount'] ?? 0);
+                }
+            }
+            foreach ($payments as $pay) {
+                if (($pay['party_type'] ?? '') === 'mill' && (string)($pay['party_id'] ?? '') === $mid) {
+                    $receivedTotal += (float)($pay['amount'] ?? 0);
+                }
+            }
+
+            $stats[$mid] = [
+                'mill' => $m,
+                'entries_count' => $count,
+                'net_kg' => round($netKg, 2),
+                'mill_total' => round($millTotal, 2),
+                'received_total' => round($receivedTotal, 2),
+                'balance' => round($millTotal - $receivedTotal, 2),
+            ];
+        }
+        return $stats;
+    }
+
     public static function getAllTransporterStats(): array
     {
         self::migrateLegacyVehicles();
@@ -636,6 +692,10 @@ final class Services
         foreach ($transporters as $t) {
             $tid = (string)$t['id'];
             $vList = $transporterVehicles[$tid] ?? [];
+            $activeVList = array_values(array_filter(
+                $vList,
+                fn($vehicle) => (string)($vehicle['active'] ?? '1') !== '0'
+            ));
             $vIds = array_map(fn($v) => (string)$v['id'], $vList);
             $vRent = [];
             $vPaid = [];
@@ -717,8 +777,9 @@ final class Services
 
             $stats[$tid] = [
                 'transporter' => $t,
-                'vehicles' => $vList,
-                'vehicle_count' => count($vList),
+                'vehicles' => $activeVList,
+                'all_vehicles' => $vList,
+                'vehicle_count' => count($activeVList),
                 'trips' => $trips,
                 'total_kg' => round($totalKg, 2),
                 'rent_total' => round($rentTotal, 2),
@@ -969,7 +1030,23 @@ final class Services
                 $chartDays[$d]['sale'] += (float)($s['net_amount'] ?? 0);
             }
         }
-        foreach (CsvStore::read('gana_mill_entries') as $entry) {
+        $millEntries = CsvStore::read('gana_mill_entries');
+        $millUpdated = false;
+        foreach ($millEntries as &$entry) {
+            $millAmt = (float)($entry['mill_amount'] ?? 0);
+            $recAmt = (float)($entry['received_amount'] ?? 0);
+            if ($millAmt > 0 && $recAmt <= 0.009 && ($entry['status'] ?? 'Pending') === 'Pending') {
+                $entry['received_amount'] = (string)$millAmt;
+                $entry['status'] = 'Received';
+                $millUpdated = true;
+            }
+        }
+        unset($entry);
+        if ($millUpdated) {
+            CsvStore::write('gana_mill_entries', $millEntries);
+        }
+
+        foreach ($millEntries as $entry) {
             $d = substr((string)($entry['sale_date'] ?? ''), 0, 10);
             if (isset($chartDays[$d])) {
                 $chartDays[$d]['sale'] += (float)($entry['mill_amount'] ?? 0);
@@ -1241,6 +1318,148 @@ final class Services
         return $invoice;
     }
 
+    public static function deleteGanaPurchaseCascade(string $id): bool
+    {
+        $id = trim($id);
+        if ($id === '') {
+            return false;
+        }
+
+        $purchase = CsvStore::find('gana_purchases', $id);
+        if ($purchase === null) {
+            return false;
+        }
+
+        $supplierRowIds = [];
+        foreach (CsvStore::read('gana_purchase_suppliers') as $row) {
+            if ((string)($row['gana_purchase_id'] ?? '') === $id) {
+                $supplierRowIds[(string)($row['id'] ?? '')] = true;
+            }
+        }
+
+        $affectedSaleIds = [];
+        foreach (CsvStore::read('gana_sale_allocations') as $allocation) {
+            if (isset($supplierRowIds[(string)($allocation['gana_purchase_supplier_id'] ?? '')])) {
+                $affectedSaleIds[(string)($allocation['gana_sale_id'] ?? '')] = true;
+            }
+        }
+
+        CsvStore::deleteWhere(
+            'gana_sale_allocations',
+            fn($allocation) => isset($supplierRowIds[(string)($allocation['gana_purchase_supplier_id'] ?? '')])
+        );
+
+        CsvStore::deleteWhere(
+            'gana_purchase_suppliers',
+            fn($row) => (string)($row['gana_purchase_id'] ?? '') === $id
+        );
+
+        $millEntryIds = [];
+        foreach (CsvStore::read('gana_mill_entries') as $entry) {
+            if ((string)($entry['gana_purchase_id'] ?? '') === $id) {
+                $millEntryIds[(string)($entry['id'] ?? '')] = true;
+            }
+        }
+        foreach (array_keys($millEntryIds) as $entryId) {
+            CsvStore::deleteWhere(
+                'cash_transactions',
+                fn($row) =>
+                    (($row['reference_type'] ?? '') === 'gana_mill_entry'
+                    && (string)($row['reference_id'] ?? '') === $entryId)
+            );
+        }
+        CsvStore::deleteWhere(
+            'gana_mill_entries',
+            fn($entry) => (string)($entry['gana_purchase_id'] ?? '') === $id
+        );
+
+        CsvStore::deleteWhere(
+            'inventory_movements',
+            fn($row) =>
+                ($row['reference_type'] ?? '') === 'gana_purchase'
+                && (string)($row['reference_id'] ?? '') === $id
+        );
+        CsvStore::deleteWhere(
+            'cash_transactions',
+            fn($row) =>
+                ($row['reference_type'] ?? '') === 'gana_purchase'
+                && (string)($row['reference_id'] ?? '') === $id
+        );
+        CsvStore::deleteWhere(
+            'payments',
+            fn($row) =>
+                ($row['reference_type'] ?? '') === 'gana_purchase'
+                && (string)($row['reference_id'] ?? '') === $id
+        );
+
+        self::reconcileGanaSalesAfterAllocationDeletion(array_keys($affectedSaleIds));
+
+        $deleted = CsvStore::softDelete(
+            'gana_purchases',
+            $id,
+            (string)($purchase['invoice_number'] ?? ''),
+            currentUser()['name'] ?? 'Admin',
+            'Deleted Gana purchase with linked records'
+        );
+        self::syncGanaTransportPaymentLinks();
+        return $deleted;
+    }
+
+    private static function reconcileGanaSalesAfterAllocationDeletion(array $saleIds): void
+    {
+        foreach ($saleIds as $saleId) {
+            $saleId = (string)$saleId;
+            $sale = CsvStore::find('gana_sales', $saleId);
+            if ($sale === null) {
+                continue;
+            }
+            $remainingAllocations = array_values(array_filter(
+                CsvStore::read('gana_sale_allocations'),
+                fn($allocation) => (string)($allocation['gana_sale_id'] ?? '') === $saleId
+            ));
+
+            if (empty($remainingAllocations)) {
+                CsvStore::softDelete(
+                    'gana_sales',
+                    $saleId,
+                    (string)($sale['invoice_number'] ?? ''),
+                    currentUser()['name'] ?? 'Admin',
+                    'Linked Gana purchase was deleted'
+                );
+                CsvStore::deleteWhere(
+                    'cash_transactions',
+                    fn($row) =>
+                        ($row['reference_type'] ?? '') === 'gana_sale'
+                        && (string)($row['reference_id'] ?? '') === $saleId
+                );
+                CsvStore::deleteWhere(
+                    'payments',
+                    fn($row) =>
+                        ($row['reference_type'] ?? '') === 'gana_sale'
+                        && (string)($row['reference_id'] ?? '') === $saleId
+                );
+                CsvStore::deleteWhere(
+                    'inventory_movements',
+                    fn($row) =>
+                        ($row['reference_type'] ?? '') === 'gana_sale'
+                        && (string)($row['reference_id'] ?? '') === $saleId
+                );
+                continue;
+            }
+
+            $totalKg = array_sum(array_map(fn($allocation) => (float)($allocation['kg'] ?? 0), $remainingAllocations));
+            $totalAmount = array_sum(array_map(fn($allocation) => (float)($allocation['amount'] ?? 0), $remainingAllocations));
+            $paid = (float)($sale['paid_amount'] ?? 0);
+            $remaining = max(0.0, round($totalAmount - $paid, 2));
+            CsvStore::update('gana_sales', $saleId, [
+                'total_kg' => (string)round($totalKg, 2),
+                'total_amount' => (string)round($totalAmount, 2),
+                'remaining_amount' => (string)$remaining,
+                'status' => $remaining <= 0.009 ? 'Paid' : ($paid > 0 ? 'Partial' : 'Active'),
+            ]);
+        }
+    }
+
     public static function canDelete(string $table, string $id): ?string
     {
         $id = trim($id);
@@ -1276,6 +1495,14 @@ final class Services
             $st = self::getAllCustomerStats()[$id] ?? null;
             if ($st && abs((float)$st['balance']) > 0.01) {
                 return 'Cannot delete customer: remaining balance of ' . money($st['balance']) . ' exists. Settle balance first.';
+            }
+            return null;
+        }
+
+        if ($table === 'mills') {
+            $ms = self::getAllMillStats()[$id] ?? null;
+            if ($ms && abs((float)$ms['balance']) > 0.01) {
+                return 'Cannot delete mill: remaining balance of ' . money($ms['balance']) . ' exists. Settle balance first.';
             }
             return null;
         }
@@ -1324,22 +1551,6 @@ final class Services
         }
 
         if ($table === 'gana_purchases') {
-            $gp = CsvStore::find('gana_purchases', $id);
-            if ($gp && ($gp['status'] ?? '') === 'Sold Out') {
-                return 'Sold Out purchases cannot be deleted.';
-            }
-            if ($gp) {
-                $supBal = 0.0;
-                foreach (CsvStore::read('gana_purchase_suppliers') as $gs) {
-                    if ((string)($gs['gana_purchase_id'] ?? '') === $id) {
-                        $supBal += (float)($gs['remaining_amount'] ?? 0);
-                    }
-                }
-                $trBal = max(0.0, (float)($gp['transport_rent'] ?? 0) - (float)($gp['transport_rent_paid'] ?? 0));
-                if ($supBal > 0.01 || $trBal > 0.01) {
-                    return 'Cannot delete purchase ' . ($gp['invoice_number'] ?? '') . ': remaining supplier (' . money($supBal) . ') or transport (' . money($trBal) . ') balance exists.';
-                }
-            }
             return null;
         }
 
