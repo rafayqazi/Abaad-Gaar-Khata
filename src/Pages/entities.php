@@ -394,7 +394,7 @@ function handleEntityRoute(string $route): bool
                     'balance' => (float)($ledgerTransportStats['balance'] ?? 0),
                     'vehicles' => $ledgerTransportStats['vehicles'] ?? [],
                 ], JSON_UNESCAPED_UNICODE));
-                $ledgerActions = '<a href="' . h($slug) . '" class="btn-muted">← Back</a><button type="button" class="btn-primary" onclick=\'openTransportPay(' . $ledgerPayJson . ')\'>' . Layout::icon('wallet', 16) . ' Payment</button><button type="button" class="btn-muted" onclick="window.print()">' . Layout::icon('printer', 16) . ' Print Ledger</button>';
+                $ledgerActions = '<a href="' . h($slug) . '" class="btn-muted">← Back</a><button type="button" class="btn-primary" onclick=\'openTransportPay(' . $ledgerPayJson . ')\'>' . Layout::icon('wallet', 16) . ' Payment</button><button type="button" class="btn-primary" onclick="openModal(\'addTransVehModal\')">' . Layout::icon('plus', 15) . ' Add Vehicle</button><button type="button" class="btn-muted" onclick="window.print()">' . Layout::icon('printer', 16) . ' Print Ledger</button>';
             }
             if ($table === 'suppliers') {
                 $ledgerSupplierStats = Services::getAllSupplierStats()[$viewId] ?? ['balance' => 0];

@@ -249,6 +249,39 @@ function handleGanaRoutes(string $route): bool
                 ]);
                 exit;
             }
+            if ($action === 'add_vehicle_inline') {
+                header('Content-Type: application/json; charset=utf-8');
+                $transporterId = trim((string)($_POST['transporter_id'] ?? ''));
+                $name = trim((string)($_POST['name'] ?? ''));
+                $registrationNumber = trim((string)($_POST['registration_number'] ?? ''));
+                if ($transporterId === '' || CsvStore::find('transporters', $transporterId) === null) {
+                    http_response_code(422);
+                    echo json_encode(['ok' => false, 'message' => 'Select a valid transporter first.']);
+                    exit;
+                }
+                if ($name === '' || $registrationNumber === '') {
+                    http_response_code(422);
+                    echo json_encode(['ok' => false, 'message' => 'Vehicle name and number are required.']);
+                    exit;
+                }
+                $vehicle = CsvStore::insert('vehicles', [
+                    'transporter_id' => $transporterId,
+                    'name' => $name,
+                    'registration_number' => $registrationNumber,
+                    'description' => trim((string)($_POST['description'] ?? '')),
+                    'color' => '#059669',
+                ]);
+                echo json_encode([
+                    'ok' => true,
+                    'vehicle' => [
+                        'id' => (string)$vehicle['id'],
+                        'name' => $name,
+                        'registration_number' => $registrationNumber,
+                        'transporter_id' => $transporterId,
+                    ],
+                ]);
+                exit;
+            }
             if ($action === 'update') {
                 $id = (string)($_POST['id'] ?? '');
                 $rec = CsvStore::find('gana_purchases', $id);
@@ -263,6 +296,7 @@ function handleGanaRoutes(string $route): bool
 
                 $date = trim((string)($_POST['purchase_date'] ?? $rec['purchase_date']));
                 $vehicleId = trim((string)($_POST['vehicle_id'] ?? ''));
+                if ($vehicleId === '__add_vehicle__') $vehicleId = '';
                 $transporterId = trim((string)($_POST['transporter_id'] ?? ''));
                 if ($transporterId === '' && $vehicleId !== '') {
                     $vRec = CsvStore::find('vehicles', $vehicleId);
@@ -466,6 +500,7 @@ function handleGanaRoutes(string $route): bool
 
             $date = trim((string)($_POST['purchase_date'] ?? date('Y-m-d')));
             $vehicleId = trim((string)($_POST['vehicle_id'] ?? ''));
+            if ($vehicleId === '__add_vehicle__') $vehicleId = '';
             $transporterId = trim((string)($_POST['transporter_id'] ?? ''));
             if ($transporterId === '' && $vehicleId !== '') {
                 $vRec = CsvStore::find('vehicles', $vehicleId);
@@ -757,7 +792,7 @@ function handleGanaRoutes(string $route): bool
         echo '<form method="post"><input type="hidden" name="csrf" value="' . h(csrfToken()) . '"><input type="hidden" name="action" value="create">';
         echo '<div class="form-grid-3"><label>Date<input type="date" name="purchase_date" value="' . h(date('Y-m-d')) . '" required></label><label>Transporter<select name="transporter_id" id="gpCreateTransporter" onchange="filterGanaVehicles(this.value, \'gpCreateVehicle\')"><option value="">Select Transporter</option>';
         foreach ($transporters as $t) echo '<option value="' . h($t['id']) . '">' . h($t['name']) . '</option>';
-        echo '</select></label><label>Vehicle<select name="vehicle_id" id="gpCreateVehicle"><option value="">Select Vehicle</option>';
+        echo '</select></label><label>Vehicle<select name="vehicle_id" id="gpCreateVehicle" onchange="handleGanaVehicleSelection(this, \'gpCreateTransporter\')" disabled><option value="">Select Vehicle</option><option value="__add_vehicle__" data-add-vehicle="true">+ Add Vehicle</option>';
         foreach ($vehicles as $v) echo '<option value="' . h($v['id']) . '" data-transporter="' . h($v['transporter_id'] ?? '') . '">' . h($v['name']) . ($v['registration_number'] ? ' (' . h($v['registration_number']) . ')' : '') . '</option>';
         echo '</select></label></div><div class="form-grid"><label>Transport Rent (Per Mann)<input type="number" step="0.01" min="0" name="transport_rent_per_mann" id="ganaCreateTransport" value="0" oninput="updateGanaSummaries(\'ganaSupRows\')"></label><label><span id="ganaCreateTransportPaidLabel">Transport Rent Paid (Rs.) — Total: Rs. 0</span><input type="number" step="0.01" min="0" name="transport_rent_paid" id="ganaCreateTransportPaid" value="0" disabled oninput="updateGanaSummaries(\'ganaSupRows\')"><small style="display:flex;align-items:center;gap:6px;margin-top:4px;font-weight:600;cursor:pointer"><input type="checkbox" id="ganaCreateTransportFull" onchange="updateGanaSummaries(\'ganaSupRows\')" style="width:auto;margin:0"> Pay Transport in Full</small><small id="ganaCreateTransportWarning" style="display:block;color:#b91c1c;margin-top:2px"></small></label></div>';
         echo '<div style="display:flex;justify-content:space-between;align-items:center"><strong>Supplier Rows</strong><div style="display:flex;gap:8px"><button type="button" class="btn-muted" onclick="openQuickSupplierModal(\'ganaSupRows\')">+ New Supplier</button><button type="button" class="btn-muted" onclick="addGanaSupRow()">+ Add Row</button></div></div>';
@@ -769,7 +804,7 @@ function handleGanaRoutes(string $route): bool
         echo '<form method="post"><input type="hidden" name="csrf" value="' . h(csrfToken()) . '"><input type="hidden" name="action" value="update"><input type="hidden" name="id" id="gpe_id">';
         echo '<div class="form-grid-3"><label>Date<input type="date" name="purchase_date" id="gpe_purchase_date" required></label><label>Transporter<select name="transporter_id" id="gpe_transporter_id" onchange="filterGanaVehicles(this.value, \'gpe_vehicle_id\')"><option value="">Select Transporter</option>';
         foreach ($transporters as $t) echo '<option value="' . h($t['id']) . '">' . h($t['name']) . '</option>';
-        echo '</select></label><label>Vehicle<select name="vehicle_id" id="gpe_vehicle_id"><option value="">Select Vehicle</option>';
+        echo '</select></label><label>Vehicle<select name="vehicle_id" id="gpe_vehicle_id" onchange="handleGanaVehicleSelection(this, \'gpe_transporter_id\')" disabled><option value="">Select Vehicle</option><option value="__add_vehicle__" data-add-vehicle="true">+ Add Vehicle</option>';
         foreach ($vehicles as $v) echo '<option value="' . h($v['id']) . '" data-transporter="' . h($v['transporter_id'] ?? '') . '">' . h($v['name']) . ($v['registration_number'] ? ' (' . h($v['registration_number']) . ')' : '') . '</option>';
         echo '</select></label></div><div class="form-grid"><label>Transport Rent (Per Mann)<input type="number" step="0.01" min="0" name="transport_rent_per_mann" id="gpe_transport_rent" value="0" oninput="updateGanaSummaries(\'ganaEditSupRows\')"></label><label><span id="ganaEditTransportPaidLabel">Transport Rent Paid (Rs.) — Total: Rs. 0</span><input type="number" step="0.01" min="0" name="transport_rent_paid" id="gpe_transport_rent_paid" value="0" disabled oninput="updateGanaSummaries(\'ganaEditSupRows\')"><small style="display:flex;align-items:center;gap:6px;margin-top:4px;font-weight:600;cursor:pointer"><input type="checkbox" id="ganaEditTransportFull" onchange="updateGanaSummaries(\'ganaEditSupRows\')" style="width:auto;margin:0"> Pay Transport in Full</small><small id="ganaEditTransportWarning" style="display:block;color:#b91c1c;margin-top:2px"></small></label></div>';
         echo '<div style="display:flex;justify-content:space-between;align-items:center"><strong>Supplier Rows</strong><div style="display:flex;gap:8px"><button type="button" class="btn-muted" onclick="openQuickSupplierModal(\'ganaEditSupRows\')">+ New Supplier</button><button type="button" class="btn-muted" onclick="addGanaEditSupRow()">+ Add Row</button></div></div>';
@@ -784,6 +819,10 @@ function handleGanaRoutes(string $route): bool
         echo '<label>Opening Balance (Rs.)<input type="number" step="0.01" name="opening_balance" value="0"></label>';
         echo '<div id="quickSupplierError" style="display:none;color:#b91c1c;font-size:13px"></div>';
         echo '<div class="form-actions"><button type="button" class="btn-muted" onclick="closeModal(this)">Cancel</button><button type="submit" class="btn-primary">Save &amp; Select Supplier</button></div></form></dialog>';
+        echo '<dialog class="modal" id="quickVehicleModal"><div class="modal-head"><h2>Add Vehicle</h2><button type="button" class="btn-icon" onclick="closeModal(this)">' . Layout::icon('x', 16) . '</button></div>';
+        echo '<form method="post" id="quickVehicleForm"><input type="hidden" name="csrf" value="' . h(csrfToken()) . '"><input type="hidden" name="action" value="add_vehicle_inline"><input type="hidden" name="transporter_id" id="quickVehicleTransporter">';
+        echo '<label>Vehicle Name<input type="text" name="name" id="quickVehicleName" required></label><label>Vehicle Number<input type="text" name="registration_number" required></label><label>Notes<input type="text" name="description"></label>';
+        echo '<div id="quickVehicleError" style="display:none;color:#b91c1c;font-size:13px"></div><div class="form-actions"><button type="button" class="btn-muted" onclick="closeModal(this)">Cancel</button><button type="submit" class="btn-primary">Save &amp; Select Vehicle</button></div></form></dialog>';
         echo '<script>
 var ganaSupOpts = ' . json_encode($supOpts) . ';
 var quickSupplierOwner = "";
@@ -795,6 +834,43 @@ function openQuickSupplierModal(ownerId) {
   openModal("quickSupplierModal");
   setTimeout(function(){ document.getElementById("quickSupplierName").focus(); }, 50);
 }
+var quickVehicleSelectId = "";
+function openAddGanaVehicle(transporterSelectId, vehicleSelectId) {
+  var transporterId = document.getElementById(transporterSelectId).value;
+  if (!transporterId) return;
+  quickVehicleSelectId = vehicleSelectId;
+  document.getElementById("quickVehicleForm").reset();
+  document.querySelector("#quickVehicleForm input[name=csrf]").value = ' . json_encode(csrfToken()) . ';
+  document.getElementById("quickVehicleTransporter").value = transporterId;
+  document.getElementById("quickVehicleError").style.display = "none";
+  openModal("quickVehicleModal");
+  setTimeout(function(){ document.getElementById("quickVehicleName").focus(); }, 50);
+}
+document.getElementById("quickVehicleForm").addEventListener("submit", function(e) {
+  e.preventDefault();
+  var form = e.currentTarget;
+  var error = document.getElementById("quickVehicleError");
+  fetch("gana-purchase", {method:"POST", body:new FormData(form), headers:{Accept:"application/json"}})
+    .then(function(r){ return r.json().then(function(data){ if(!r.ok) throw data; return data; }); })
+    .then(function(data) {
+      if (!data.ok) throw data;
+      var vehicle = data.vehicle;
+      var option = document.createElement("option");
+      option.value = vehicle.id;
+      option.setAttribute("data-transporter", vehicle.transporter_id);
+      option.textContent = vehicle.name + (vehicle.registration_number ? " (" + vehicle.registration_number + ")" : "");
+      var select = document.getElementById(quickVehicleSelectId);
+      select.appendChild(option);
+      select.value = vehicle.id;
+      select.setAttribute("data-last-value", vehicle.id);
+      closeModal(document.querySelector("#quickVehicleModal .modal-head button"));
+      showToast("Vehicle added and selected.", "success");
+    })
+    .catch(function(data) {
+      error.textContent = data.message || "Could not add vehicle.";
+      error.style.display = "block";
+    });
+});
 document.getElementById("quickSupplierForm").addEventListener("submit", function(e) {
   e.preventDefault();
   var form = e.currentTarget;
@@ -969,12 +1045,26 @@ function syncGanaEditKg(inp) {
 function filterGanaVehicles(tid, selectId) {
   var sel = document.getElementById(selectId);
   if (!sel) return;
+  sel.disabled = tid === "";
   Array.prototype.slice.call(sel.options).forEach(function(opt) {
     if (!opt.value) { opt.hidden = false; return; }
+    if (opt.getAttribute("data-add-vehicle") === "true") {
+      opt.hidden = tid === "";
+      return;
+    }
     var ot = opt.getAttribute("data-transporter") || "";
-    opt.hidden = tid !== "" && ot !== tid;
+    opt.hidden = tid === "" || ot !== tid;
   });
   if (sel.selectedOptions.length && sel.selectedOptions[0].hidden) sel.value = "";
+  sel.setAttribute("data-last-value", sel.value);
+}
+function handleGanaVehicleSelection(sel, transporterSelectId) {
+  if (sel.value === "__add_vehicle__") {
+    sel.value = sel.getAttribute("data-last-value") || "";
+    openAddGanaVehicle(transporterSelectId, sel.id);
+    return;
+  }
+  sel.setAttribute("data-last-value", sel.value);
 }
 function openGanaPurEdit(data) {
   var p = data.purchase || {};
@@ -989,6 +1079,7 @@ function openGanaPurEdit(data) {
   document.getElementById("gpe_transporter_id").value = tid;
   filterGanaVehicles(tid, "gpe_vehicle_id");
   document.getElementById("gpe_vehicle_id").value = p.vehicle_id || "";
+  document.getElementById("gpe_vehicle_id").setAttribute("data-last-value", document.getElementById("gpe_vehicle_id").value);
   var perMann = p.transport_rent_per_mann;
   if ((perMann === undefined || perMann === "") && parseFloat(p.total_net_kg || 0) > 0 && parseFloat(p.transport_rent || 0) > 0) {
     perMann = +((parseFloat(p.transport_rent) / (parseFloat(p.total_net_kg) / 40)).toFixed(2));
@@ -1001,6 +1092,8 @@ function openGanaPurEdit(data) {
   updateGanaSummaries("ganaEditSupRows");
   openModal("ganaPurEditModal");
 }
+filterGanaVehicles("", "gpCreateVehicle");
+filterGanaVehicles("", "gpe_vehicle_id");
 addGanaSupRow();
 </script>';
         Layout::end();
