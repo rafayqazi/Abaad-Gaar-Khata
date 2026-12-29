@@ -10,6 +10,23 @@ function handleReportsRoute(string $route): bool
     if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         verifyCsrf();
         $action = $_POST['action'] ?? '';
+        if ($action === 'receive_mill_report') {
+            $millId = trim((string)($_POST['mill_id'] ?? ''));
+            $amount = max(0.0, (float)($_POST['amount'] ?? 0));
+            $date = trim((string)($_POST['payment_date'] ?? date('Y-m-d')));
+            $note = trim((string)($_POST['note'] ?? 'Mill payment received'));
+            try {
+                Services::recordMillReceipt($millId, $amount, $date, $note, currentUser()['name'] ?? 'Admin');
+                setFlash('Mill receipt recorded.');
+            } catch (InvalidArgumentException $error) {
+                setFlash($error->getMessage(), 'error');
+            }
+            $periodRedirect = 'reports?tab=recpay&period=' . rawurlencode((string)($_POST['period'] ?? 'all'));
+            if (($_POST['period'] ?? '') === 'custom') {
+                $periodRedirect .= '&from=' . rawurlencode((string)($_POST['from'] ?? '')) . '&to=' . rawurlencode((string)($_POST['to'] ?? ''));
+            }
+            redirect($periodRedirect);
+        }
         if ($action === 'pay_supplier') {
             $supplierId = trim((string)($_POST['supplier_id'] ?? ''));
             $amount = max(0.0, (float)($_POST['amount'] ?? 0));
@@ -123,6 +140,9 @@ function handleReportsRoute(string $route): bool
     $custStats = Services::getAllCustomerStats();
     $supStats = Services::getAllSupplierStats();
     $transporterStats = Services::getAllTransporterStats();
+    $millStats = Services::getAllMillStats();
+    $millReceivable = array_sum(array_map(fn($mill) => max(0.0, (float)($mill['balance'] ?? 0)), $millStats));
+    $reportReceivable = (float)$dash['receivable'] + $millReceivable;
     $suppliers = Services::indexBy(CsvStore::read('suppliers'));
     $customers = Services::indexBy(CsvStore::read('customers'));
 
@@ -148,7 +168,7 @@ function handleReportsRoute(string $route): bool
         . "Purchases: " . money($dash['purchase_total']) . "\n"
         . "Expenses: " . money($dash['expenses']) . "\n"
         . "Net Profit: " . money($dash['net_profit']) . "\n"
-        . "Cash In: " . money($cash['total_cash_in']) . "\n"
+        . "Net Cash Flow: " . money($cash['net_cash']) . "\n"
         . "Generated: " . date('d M Y h:i A');
     $waUrl = 'https://wa.me/?text=' . rawurlencode($waText);
 
@@ -199,9 +219,9 @@ function handleReportsRoute(string $route): bool
         echo '<a class="report-kpi report-kpi-link" href="reports?tab=purchases&amp;' . h($periodQuery) . '" title="View purchase details"><div class="rk-head"><span>Purchases</span>' . Layout::icon('shopping-cart', 16) . '</div><strong>' . h(money($dash['purchase_total'])) . '</strong></a>';
         echo '<a class="report-kpi report-kpi-link" href="reports?tab=expenses&amp;' . h($periodQuery) . '" title="View expense details"><div class="rk-head"><span>Expenses</span>' . Layout::icon('receipt', 16) . '</div><strong>' . h(money($dash['expenses'])) . '</strong></a>';
         echo '<a class="report-kpi report-kpi-link accent-green" href="reports?tab=daily&amp;' . h($periodQuery) . '" title="Sales - Purchases - Expenses"><div class="rk-head"><span>Net Profit</span>' . Layout::icon('dollar-sign', 16) . '</div><strong>' . h(money($dash['net_profit'])) . '</strong></a>';
-        echo '<a class="report-kpi report-kpi-link accent-green" href="reports?tab=cashflow&amp;' . h($periodQuery) . '" title="View cash inflow details"><div class="rk-head"><span>Cash In</span>' . Layout::icon('arrow-down-left', 16) . '</div><strong>' . h(money($cash['total_cash_in'])) . '</strong></a>';
+        echo '<a class="report-kpi report-kpi-link accent-green" href="reports?tab=cashflow&amp;' . h($periodQuery) . '" title="View net cash movement"><div class="rk-head"><span>Net Cash Flow</span>' . Layout::icon('arrow-down-left', 16) . '</div><strong>' . h(money($cash['net_cash'])) . '</strong></a>';
         echo '<a class="report-kpi report-kpi-link accent-red" href="reports?tab=cashflow&amp;' . h($periodQuery) . '" title="View cash outflow details"><div class="rk-head"><span>Cash Out</span>' . Layout::icon('arrow-up-right', 16) . '</div><strong>' . h(money($cash['total_cash_out'])) . '</strong></a>';
-        echo '<a class="report-kpi report-kpi-link" href="reports?tab=recpay&amp;' . h($periodQuery) . '" title="View customer receivable details"><div class="rk-head"><span>Receivable</span>' . Layout::icon('users', 16) . '</div><strong>' . h(money($dash['receivable'])) . '</strong></a>';
+        echo '<a class="report-kpi report-kpi-link" href="reports?tab=recpay&amp;' . h($periodQuery) . '" title="View customer and mill receivables"><div class="rk-head"><span>Receivable</span>' . Layout::icon('users', 16) . '</div><strong>' . h(money($reportReceivable)) . '</strong></a>';
         echo '<a class="report-kpi report-kpi-link accent-gold" href="reports?tab=recpay&amp;' . h($periodQuery) . '" title="View supplier and transporter payable details"><div class="rk-head"><span>Payable</span>' . Layout::icon('wallet', 16) . '</div><strong>' . h(money($dash['payable'])) . '</strong></a>';
         echo '</div>';
     } elseif ($tab === 'purchases') {
@@ -230,6 +250,33 @@ function handleReportsRoute(string $route): bool
         }
         echo '</tbody></table></div>';
     } elseif ($tab === 'recpay') {
+        echo '<h4>Receivables (Mills)</h4><div class="table-wrap" style="margin-bottom:16px"><table><thead><tr><th>Mill</th><th>Total Mill Bill</th><th>Received</th><th>Balance Due</th><th>Action</th></tr></thead><tbody>';
+        if (empty($millStats)) {
+            echo '<tr><td colspan="5" style="text-align:center;color:var(--muted)">No mill receivables.</td></tr>';
+        } else {
+            foreach ($millStats as $s) {
+                $millId = (string)($s['mill']['id'] ?? '');
+                $millName = (string)($s['mill']['name'] ?? 'Mill');
+                $balance = max(0.0, (float)($s['balance'] ?? 0));
+                $millJson = h(json_encode([
+                    'mill_id' => $millId,
+                    'mill_name' => $millName,
+                    'balance' => $balance,
+                ], JSON_UNESCAPED_UNICODE | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_TAG | JSON_HEX_AMP));
+                if ($balance > 0.009) {
+                    echo '<tr tabindex="0" style="cursor:pointer" onclick=\'openReportMillReceive(' . $millJson . ')\' onkeydown=\'if(event.key==="Enter"||event.key===" "){event.preventDefault();openReportMillReceive(' . $millJson . ')}\'><td>' . h($millName) . '</td><td>' . h(money($s['mill_total'])) . '</td><td>' . h(money($s['received_total'])) . '</td><td><strong>' . h(money($balance)) . '</strong></td><td><button type="button" class="btn-muted" onclick=\'event.stopPropagation();openReportMillReceive(' . $millJson . ')\'>' . Layout::icon('wallet', 14) . ' Receive Payment</button></td></tr>';
+                } else {
+                    echo '<tr><td>' . h($millName) . '</td><td>' . h(money($s['mill_total'])) . '</td><td>' . h(money($s['received_total'])) . '</td><td><strong>' . h(money($balance)) . '</strong></td><td><span class="badge green">Settled</span></td></tr>';
+                }
+            }
+        }
+        echo '</tbody></table></div>';
+        echo '<dialog class="modal" id="reportMillReceiveModal"><div class="modal-head"><h2 id="reportMillReceiveTitle">Receive Mill Payment</h2><button type="button" class="btn-icon" onclick="closeModal(this)">' . Layout::icon('x', 16) . '</button></div>';
+        echo '<form method="post"><input type="hidden" name="csrf" value="' . h(csrfToken()) . '"><input type="hidden" name="action" value="receive_mill_report"><input type="hidden" name="period" value="' . h($range['period']) . '"><input type="hidden" name="from" value="' . h($range['from']) . '"><input type="hidden" name="to" value="' . h($range['to']) . '"><input type="hidden" name="mill_id" id="reportMillReceiveId">';
+        echo '<label>Amount (Rs.)<input type="number" step="0.01" min="0.01" name="amount" id="reportMillReceiveAmount" required></label>';
+        echo '<label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-weight:600;margin-top:-4px"><input type="checkbox" id="reportMillReceiveFull" style="width:auto;margin:0"> Receive in Full</label>';
+        echo '<div class="form-grid"><label>Date<input type="date" name="payment_date" value="' . h(date('Y-m-d')) . '" required></label><label>Note<input type="text" name="note" value="Mill payment received"></label></div>';
+        echo '<div class="form-actions"><button type="button" class="btn-muted" onclick="closeModal(this)">Cancel</button><button type="submit" class="btn-primary">Record Receipt</button></div></form></dialog>';
         echo '<h4>Receivables (Customers)</h4><div class="table-wrap" style="margin-bottom:16px"><table><thead><tr><th>Customer</th><th>Total Sales</th><th>Paid</th><th>Balance</th></tr></thead><tbody>';
         foreach ($custStats as $s) echo '<tr><td>' . h($s['customer']['name']) . '</td><td>' . h(money($s['sales_total'])) . '</td><td>' . h(money($s['paid_total'])) . '</td><td><strong>' . h(money($s['balance'])) . '</strong></td></tr>';
         echo '</tbody></table></div>';
@@ -289,6 +336,21 @@ function handleReportsRoute(string $route): bool
         echo '<label>Note<input type="text" name="note" value="Transport rent payment"></label>';
         echo '<div class="form-actions"><button type="button" class="btn-muted" onclick="closeModal(this)">Cancel</button><button type="submit" class="btn-primary">Record Payment</button></div></form></dialog>';
         echo '<script>
+function openReportMillReceive(data){
+  var balance=parseFloat(data.balance||0)||0;
+  document.getElementById("reportMillReceiveId").value=data.mill_id||"";
+  document.getElementById("reportMillReceiveTitle").textContent="Receive from "+(data.mill_name||"Mill")+" — Due Rs. "+balance.toLocaleString(undefined,{maximumFractionDigits:2});
+  var amount=document.getElementById("reportMillReceiveAmount");
+  var receiveFull=document.getElementById("reportMillReceiveFull");
+  amount.value="";
+  amount.max=balance.toFixed(2);
+  amount.setCustomValidity("");
+  receiveFull.checked=false;
+  receiveFull.onchange=function(){amount.value=receiveFull.checked&&balance>0?balance.toFixed(2):"";};
+  amount.oninput=function(){var value=parseFloat(amount.value||0)||0;amount.setCustomValidity(value>balance?"Receipt cannot exceed mill balance of Rs. "+balance.toLocaleString(undefined,{maximumFractionDigits:2}):"");};
+  document.querySelector("#reportMillReceiveModal input[name=note]").value="Mill payment received";
+  openModal("reportMillReceiveModal");
+}
 function openReportSupplierPay(data){
   var balance=parseFloat(data.balance||0)||0;
   document.getElementById("reportSupplierPayId").value=data.supplier_id||"";

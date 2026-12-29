@@ -138,6 +138,208 @@ function syncGanaMillEntries(array $purchase, array $supplierRows): void
     }
 }
 
+function getMillReceiptCashTransactions(array $payment, string $millId): array
+{
+    $paymentId = (string)($payment['id'] ?? '');
+    $cashTransactions = CsvStore::read('cash_transactions');
+    $linked = array_values(array_filter(
+        $cashTransactions,
+        fn($tx) => (string)($tx['reference_type'] ?? '') === 'settlement'
+            && (string)($tx['reference_id'] ?? '') === $paymentId
+    ));
+    if (count($linked) > 1) {
+        $matchingDetails = array_values(array_filter(
+            $linked,
+            fn($tx) => (string)($tx['date'] ?? '') === (string)($payment['payment_date'] ?? '')
+                && abs((float)($tx['amount'] ?? 0) - (float)($payment['amount'] ?? 0)) <= 0.009
+                && (string)($tx['description'] ?? '') === (string)($payment['note'] ?? '')
+        ));
+        if (!empty($matchingDetails)) {
+            return $matchingDetails;
+        }
+    }
+    if (!empty($linked)) {
+        return $linked;
+    }
+
+    return array_values(array_filter(
+        $cashTransactions,
+        fn($tx) => (string)($tx['reference_type'] ?? '') === 'settlement'
+            && (string)($tx['reference_id'] ?? '') === $millId
+            && (string)($tx['type'] ?? '') === 'in'
+            && (string)($tx['date'] ?? '') === (string)($payment['payment_date'] ?? '')
+            && abs((float)($tx['amount'] ?? 0) - (float)($payment['amount'] ?? 0)) <= 0.009
+            && (
+                (string)($tx['description'] ?? '') === (string)($payment['note'] ?? '')
+                || in_array((string)($tx['category'] ?? ''), ['Gana Mill Receipt', 'Ledger Payment'], true)
+            )
+    ));
+}
+
+function renderGanaPurchaseInvoice(array $purchase): void
+{
+    $purchaseId = (string)($purchase['id'] ?? '');
+    $supplierRows = array_values(array_filter(
+        CsvStore::read('gana_purchase_suppliers'),
+        fn($row) => (string)($row['gana_purchase_id'] ?? '') === $purchaseId
+    ));
+    $suppliers = Services::indexBy(CsvStore::read('suppliers'));
+    $vehicles = Services::indexBy(CsvStore::read('vehicles'));
+    $mills = Services::indexBy(CsvStore::read('mills'));
+    $transporters = Services::indexBy(CsvStore::read('transporters'));
+    $millEntriesBySupplierRow = [];
+    $millTotal = 0.0;
+    foreach (CsvStore::read('gana_mill_entries') as $entry) {
+        if ((string)($entry['gana_purchase_id'] ?? '') !== $purchaseId) {
+            continue;
+        }
+        $supplierRowId = (string)($entry['gana_purchase_supplier_id'] ?? '');
+        if ($supplierRowId !== '') {
+            $millEntriesBySupplierRow[$supplierRowId] = $entry;
+        }
+        $millTotal += (float)($entry['mill_amount'] ?? 0);
+    }
+
+    if (empty($supplierRows)) {
+        $supplierRows[] = [
+            'id' => '',
+            'supplier_id' => '',
+            'vehicle_id' => (string)($purchase['vehicle_id'] ?? ''),
+            'gross_kg' => (string)($purchase['total_gross_kg'] ?? 0),
+            'net_kg' => (string)($purchase['total_net_kg'] ?? 0),
+            'rate_per_mann' => '0',
+            'mill_rate_per_mann' => '0',
+            'amount' => (string)($purchase['total_amount'] ?? 0),
+            'paid_amount' => (string)($purchase['paid_amount'] ?? 0),
+            'transport_paid_by_mill' => (string)($purchase['transport_paid_by_mill'] ?? '0'),
+            'transport_rent' => (string)($purchase['transport_rent'] ?? 0),
+            'transport_rent_paid' => (string)($purchase['transport_rent_paid'] ?? 0),
+        ];
+    }
+
+    if ($millTotal <= 0) {
+        foreach ($supplierRows as $row) {
+            $millTotal += ((float)($row['net_kg'] ?? 0) / KG_PER_MANN) * (float)($row['mill_rate_per_mann'] ?? 0);
+        }
+    }
+
+    $settings = appSettings();
+    $companyName = trim((string)($settings['company_name'] ?? ''));
+    if ($companyName === '') {
+        $companyName = APP_TITLE;
+    }
+    $companyPhone = trim((string)($settings['phone'] ?? ''));
+    $companyLogo = trim((string)($settings['company_logo'] ?? ''));
+    $millName = $mills[(string)($purchase['mill_id'] ?? '')]['name'] ?? '—';
+    $transporterName = $transporters[(string)($purchase['transporter_id'] ?? '')]['name'] ?? '—';
+    $supplierTotal = (float)($purchase['total_amount'] ?? 0);
+    $supplierPaid = (float)($purchase['paid_amount'] ?? 0);
+    $supplierBalance = max(0.0, $supplierTotal - $supplierPaid);
+    $title = storeLabel('Gana Purchase Invoice', 'Cotton Purchase Invoice');
+
+    echo '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><base href="' . h(appBase()) . '"><title>' . h($title . ' ' . ($purchase['invoice_number'] ?? '')) . '</title>';
+    echo <<<'HTML'
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#edf4f0;color:#17352c;font:14px/1.45 Arial,"Segoe UI",sans-serif}
+.invoice{max-width:1180px;margin:26px auto;padding:26px;background:#fff;border:1px solid #d6e7de;border-radius:18px;box-shadow:0 12px 35px rgba(13,71,52,.10)}
+.print-actions{display:flex;justify-content:flex-end;gap:8px;max-width:1180px;margin:18px auto 0}
+.print-actions button{border:0;border-radius:9px;padding:10px 16px;font-weight:700;cursor:pointer;background:#08744d;color:#fff}
+.print-actions .close{background:#e8f1ed;color:#174b38}
+.invoice-header{display:flex;justify-content:space-between;align-items:center;gap:20px;padding:24px 28px;border-radius:15px;color:#fff;background:linear-gradient(120deg,#07543b,#087b61 68%,#159a75)}
+.brand{display:flex;align-items:center;gap:14px}
+.brand img{max-width:72px;max-height:58px;object-fit:contain;background:#fff;border-radius:10px;padding:5px}
+.brand-name{font-size:21px;font-weight:800;letter-spacing:.02em}
+.brand-meta{margin-top:4px;color:#d9f4e8;font-size:12px}
+.invoice-title{text-align:right}
+.invoice-title small{display:block;color:#b9ead5;font-weight:700;letter-spacing:.14em;text-transform:uppercase}
+.invoice-title h1{margin:4px 0;font-size:26px;letter-spacing:.04em}
+.invoice-title strong{display:inline-block;margin-top:3px;padding:6px 11px;border:1px solid rgba(255,255,255,.35);border-radius:8px;background:rgba(255,255,255,.12);font-size:13px}
+.parent-summary{display:flex;justify-content:space-between;align-items:center;gap:15px;margin:18px 0 12px;padding:12px 16px;border:1px solid #cfe5da;border-left:5px solid #0b815b;border-radius:10px;background:#f4faf7}
+.parent-summary strong{font-size:14px}
+.parent-summary span{color:#567166;font-size:12px}
+.meta-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:12px 0 16px}
+.meta-card{padding:12px 14px;border:1px solid #e0ebe5;border-radius:10px;background:#fbfdfc}
+.meta-card small{display:block;color:#6b8177;font-size:10px;font-weight:800;letter-spacing:.08em;text-transform:uppercase}
+.meta-card strong{display:block;margin-top:5px;color:#173f32;font-size:14px}
+.totals-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:12px 0 22px}
+.total-card{padding:13px 15px;border-radius:11px;border:1px solid #d9eae1;background:#eff8f3}
+.total-card:nth-child(2){background:#eef6ff;border-color:#d6e6f5}
+.total-card:nth-child(3){background:#fff7e8;border-color:#f0e2c5}
+.total-card:nth-child(4){background:#f4f0ff;border-color:#e3daf5}
+.total-card small{display:block;color:#63776e;font-size:10px;font-weight:800;letter-spacing:.06em;text-transform:uppercase}
+.total-card strong{display:block;margin-top:5px;color:#174d3b;font-size:18px}
+.section-heading{display:flex;justify-content:space-between;align-items:end;gap:10px;margin:8px 0 9px}
+.section-heading h2{margin:0;color:#14543d;font-size:16px}
+.section-heading span{color:#6e8178;font-size:11px}
+.table-wrap{overflow:hidden;border:1px solid #dce8e2;border-radius:12px}
+table{width:100%;border-collapse:collapse}
+thead{background:#e5f2eb}
+th{padding:10px 8px;color:#245841;text-align:left;font-size:9px;letter-spacing:.04em;text-transform:uppercase}
+td{padding:11px 8px;border-top:1px solid #e7efeb;font-size:11px;vertical-align:middle}
+tbody tr:nth-child(even){background:#fbfdfc}
+tfoot{background:#f0f7f3;font-weight:800}
+tfoot td{border-top:2px solid #bfd8ca}
+.row-no{color:#07805b;font-weight:800}
+.supplier-name{display:block;font-weight:700}
+.vehicle-name{display:block;font-weight:700}
+.muted{display:block;margin-top:3px;color:#71837b;font-size:10px}
+.paid-by-mill{color:#bd3434;font-weight:800}
+.urdu-note{margin:18px 0 12px;padding:11px 14px;border:1px solid #efd9a8;border-right:4px solid #d5a333;border-radius:9px;background:#fff9e9;color:#6a4b11;text-align:right;font-family:"Noto Nastaliq Urdu","Noto Naskh Arabic","Jameel Noori Nastaleeq",serif;font-size:14px}
+.print-footer{margin-top:16px;padding-top:10px;color:#657970;text-align:center;font-size:10px}
+.print-footer-line{height:2px;margin-bottom:8px;background:linear-gradient(90deg,#0b7b56,#d7b24a,#0b7b56)}
+@media(max-width:800px){.invoice{margin:10px;padding:14px}.invoice-header{padding:17px;align-items:flex-start}.meta-grid,.totals-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.table-wrap{overflow-x:auto}table{min-width:880px}}
+@page{size:A4 landscape;margin:0}
+@media print{body{background:#fff;-webkit-print-color-adjust:exact;print-color-adjust:exact}.invoice{max-width:none;margin:0;padding:10mm;border:0;border-radius:0;box-shadow:none;-webkit-box-decoration-break:clone;box-decoration-break:clone}.print-actions{display:none}.table-wrap{overflow:visible}.invoice-summary{break-inside:avoid;page-break-inside:avoid}.invoice-details{break-before:page;page-break-before:always}.invoice-header,.meta-card,.total-card,.urdu-note,thead,tfoot{-webkit-print-color-adjust:exact;print-color-adjust:exact}thead{display:table-header-group}tr{break-inside:avoid;page-break-inside:avoid}}
+</style></head><body>
+<div class="print-actions"><button type="button" onclick="window.print()">Print / Save as PDF</button><button type="button" class="close" onclick="window.close()">Close</button></div>
+<main class="invoice">
+HTML;
+    echo '<section class="invoice-summary">';
+    echo '<header class="invoice-header"><div class="brand">';
+    if ($companyLogo !== '') {
+        echo '<img src="' . h($companyLogo) . '" alt="">';
+    }
+    echo '<div><div class="brand-name">' . h($companyName) . '</div><div class="brand-meta">' . h(storeLabel('Gana Purchase Record', 'Cotton Purchase Record'));
+    if ($companyPhone !== '') {
+        echo ' &nbsp;|&nbsp; ' . h($companyPhone);
+    }
+    echo '</div></div></div><div class="invoice-title"><small>Parent Invoice</small><h1>' . h($title) . '</h1><strong>' . h($purchase['invoice_number'] ?? '') . '</strong></div></header>';
+    echo '<div class="parent-summary"><strong>Parent invoice: ' . h($purchase['invoice_number'] ?? '') . '</strong><span>Includes ' . count($supplierRows) . ' child vehicle ' . (count($supplierRows) === 1 ? 'entry' : 'entries') . '</span></div>';
+    echo '<section class="meta-grid"><div class="meta-card"><small>Purchase Date</small><strong>' . h($purchase['purchase_date'] ?? '') . '</strong></div><div class="meta-card"><small>Mill / Destination</small><strong>' . h($millName) . '</strong></div><div class="meta-card"><small>Transporter</small><strong>' . h($transporterName) . '</strong></div><div class="meta-card"><small>Status</small><strong>' . h($purchase['status'] ?? 'Active') . '</strong></div></section>';
+    echo '<section class="totals-grid"><div class="total-card"><small>Parent Net Quantity</small><strong>' . h(formatMannKg((float)($purchase['total_net_kg'] ?? 0))) . '</strong></div><div class="total-card"><small>Supplier Bill</small><strong>' . h(money($supplierTotal)) . '</strong><span class="muted">Paid ' . h(money($supplierPaid)) . ' · Balance ' . h(money($supplierBalance)) . '</span></div><div class="total-card"><small>Mill Bill</small><strong>' . h(money($millTotal)) . '</strong></div><div class="total-card"><small>Transport Rent / Paid</small><strong>' . h(money($purchase['transport_rent'] ?? 0)) . '</strong><span class="muted">Paid ' . h(money($purchase['transport_rent_paid'] ?? 0)) . '</span></div></section>';
+    echo '</section><section class="invoice-details"><div class="section-heading"><h2>Child Vehicle Details</h2><span>All rows belong to parent invoice ' . h($purchase['invoice_number'] ?? '') . '</span></div><div class="table-wrap"><table><thead><tr><th>#</th><th>Supplier</th><th>Vehicle</th><th>Net Quantity</th><th>Supplier Rate</th><th>Supplier Bill</th><th>Mill Rate</th><th>Mill Bill</th><th>Transport</th></tr></thead><tbody>';
+    $supplierAmountTotal = 0.0;
+    $millAmountTotal = 0.0;
+    foreach ($supplierRows as $index => $row) {
+        $supplierId = (string)($row['supplier_id'] ?? '');
+        $vehicleId = (string)($row['vehicle_id'] ?? ($purchase['vehicle_id'] ?? ''));
+        $supplierName = $suppliers[$supplierId]['name'] ?? '—';
+        $vehicle = $vehicles[$vehicleId] ?? [];
+        $vehicleName = trim((string)($vehicle['name'] ?? ''));
+        $vehicleNumber = trim((string)($vehicle['registration_number'] ?? ''));
+        $netKg = (float)($row['net_kg'] ?? $row['gross_kg'] ?? 0);
+        $supplierAmount = (float)($row['amount'] ?? 0);
+        $millRate = (float)($row['mill_rate_per_mann'] ?? 0);
+        $supplierRowId = (string)($row['id'] ?? '');
+        $millEntry = $millEntriesBySupplierRow[$supplierRowId] ?? null;
+        $millAmount = $millEntry
+            ? (float)($millEntry['mill_amount'] ?? 0)
+            : round(($netKg / KG_PER_MANN) * $millRate, 2);
+        $transportByMill = (string)($row['transport_paid_by_mill'] ?? $purchase['transport_paid_by_mill'] ?? '0') === '1';
+        $transportText = $transportByMill
+            ? '<span class="paid-by-mill">Paid by Mill</span>'
+            : h(money($row['transport_rent'] ?? 0)) . '<span class="muted">Paid ' . h(money($row['transport_rent_paid'] ?? 0)) . '</span>';
+        $supplierAmountTotal += $supplierAmount;
+        $millAmountTotal += $millAmount;
+        echo '<tr><td class="row-no">' . str_pad((string)($index + 1), 2, '0', STR_PAD_LEFT) . '</td><td><span class="supplier-name">' . h($supplierName) . '</span></td><td><span class="vehicle-name">' . h($vehicleName !== '' ? $vehicleName : '—') . '</span><span class="muted">' . h($vehicleNumber !== '' ? $vehicleNumber : 'Vehicle number not set') . '</span></td><td>' . h(formatMannKg($netKg)) . '</td><td>' . h(money($row['rate_per_mann'] ?? 0)) . '</td><td><strong>' . h(money($supplierAmount)) . '</strong></td><td>' . h(money($millRate)) . '</td><td><strong>' . h(money($millAmount)) . '</strong></td><td>' . $transportText . '</td></tr>';
+    }
+    echo '</tbody><tfoot><tr><td colspan="3">Parent invoice totals</td><td>' . h(formatMannKg((float)($purchase['total_net_kg'] ?? 0))) . '</td><td></td><td>' . h(money($supplierTotal > 0 ? $supplierTotal : $supplierAmountTotal)) . '</td><td></td><td>' . h(money($millTotal > 0 ? $millTotal : $millAmountTotal)) . '</td><td>' . h(money($purchase['transport_rent'] ?? 0)) . '</td></tr></tfoot></table></div></section>';
+    echo '<p class="urdu-note" dir="rtl" lang="ur">یہ انوائس سافٹ ویئر کے ذریعے تیار کی گئی ہے۔ اس میں غلطی ممکن ہے، براہِ کرم ادائیگی یا ریکارڈ سے پہلے تفصیلات کی تصدیق کر لیں۔</p>';
+    echo Layout::printFooter();
+    echo '</main><script>window.addEventListener("load",function(){window.setTimeout(function(){window.print();},250);});</script></body></html>';
+}
+
 function handleGanaRoutes(string $route): bool
 {
     if ($route === '/gana-sale') {
@@ -201,41 +403,85 @@ function handleGanaRoutes(string $route): bool
                 $amt = max(0.0, (float)($_POST['amount'] ?? 0));
                 $date = trim((string)($_POST['payment_date'] ?? date('Y-m-d')));
                 $note = trim((string)($_POST['note'] ?? 'Mill payment received'));
-                $millRec = CsvStore::find('mills', $id);
-                $millBalance = (float)(Services::getAllMillStats()[$id]['balance'] ?? 0);
-                if (!$millRec) {
-                    setFlash('Mill not found.', 'error');
-                } elseif ($amt <= 0) {
-                    setFlash('Receipt amount must be greater than zero.', 'error');
-                } elseif ($amt > $millBalance + 0.009) {
-                    setFlash('Receipt cannot exceed the outstanding mill balance of ' . money(max(0.0, $millBalance)) . '.', 'error');
-                } else {
-                    CsvStore::insert('payments', [
-                        'party_type' => 'mill',
-                        'party_id' => $id,
-                        'direction' => 'in',
-                        'amount' => (string)$amt,
-                        'payment_date' => $date,
-                        'reference_type' => 'settlement',
-                        'reference_id' => '',
-                        'account_type' => 'cash',
-                        'bank_account_id' => '',
-                        'note' => $note,
-                    ]);
-                    CsvStore::insert('cash_transactions', [
-                        'date' => $date,
-                        'type' => 'in',
-                        'amount' => (string)$amt,
-                        'account_type' => 'cash',
-                        'bank_account_id' => '',
-                        'category' => 'Gana Mill Receipt',
-                        'party_name' => $millRec['name'] ?? 'Mill',
-                        'reference_type' => 'settlement',
-                        'reference_id' => $id,
-                        'description' => $note,
-                        'created_by' => currentUser()['name'] ?? 'Admin',
-                    ]);
+                try {
+                    Services::recordMillReceipt($id, $amt, $date, $note, currentUser()['name'] ?? 'Admin');
                     setFlash('Mill receipt recorded.');
+                } catch (InvalidArgumentException $error) {
+                    setFlash($error->getMessage(), 'error');
+                }
+                redirect('gana-sale?view=' . $id);
+            }
+            if ($action === 'update_mill_payment') {
+                $paymentId = trim((string)($_POST['payment_id'] ?? ''));
+                $payment = CsvStore::find('payments', $paymentId);
+                $date = trim((string)($_POST['payment_date'] ?? ''));
+                $amount = (float)($_POST['amount'] ?? 0);
+                $note = trim((string)($_POST['note'] ?? ''));
+                $millRec = CsvStore::find('mills', $id);
+                if (!$millRec || !$payment || ($payment['party_type'] ?? '') !== 'mill' || (string)($payment['party_id'] ?? '') !== $id || ($payment['direction'] ?? '') !== 'in') {
+                    setFlash('Mill receipt not found.', 'error');
+                } elseif ($date === '' || $amount <= 0) {
+                    setFlash('Enter a valid receipt date and an amount greater than zero.', 'error');
+                } else {
+                    $cashMatches = getMillReceiptCashTransactions($payment, $id);
+                    if (count($cashMatches) > 1) {
+                        setFlash('This receipt has multiple linked cash transactions. Resolve the duplicate cash links before editing it.', 'error');
+                    } else {
+                        $millBalance = (float)(Services::getAllMillStats()[$id]['balance'] ?? 0);
+                        $maxAmount = max(0.0, $millBalance + (float)($payment['amount'] ?? 0));
+                        if ($amount > $maxAmount + 0.009) {
+                            setFlash('Receipt cannot exceed the mill bill balance available for this receipt of ' . money($maxAmount) . '.', 'error');
+                        } else {
+                            $paymentUpdated = CsvStore::update('payments', $paymentId, [
+                                'amount' => (string)$amount,
+                                'payment_date' => $date,
+                                'note' => $note,
+                            ]);
+                            if (!$paymentUpdated) {
+                                setFlash('Mill receipt could not be updated.', 'error');
+                            } else {
+                                $cashData = [
+                                    'date' => $date,
+                                    'type' => 'in',
+                                    'amount' => (string)$amount,
+                                    'account_type' => (string)($payment['account_type'] ?? 'cash'),
+                                    'bank_account_id' => (string)($payment['bank_account_id'] ?? ''),
+                                    'category' => 'Gana Mill Receipt',
+                                    'party_name' => $millRec['name'] ?? 'Mill',
+                                    'reference_type' => 'settlement',
+                                    'reference_id' => $paymentId,
+                                    'description' => $note,
+                                ];
+                                $cashUpdated = !empty($cashMatches)
+                                    && CsvStore::update('cash_transactions', (string)$cashMatches[0]['id'], $cashData);
+                                if (!$cashUpdated) {
+                                    $cashData['created_by'] = currentUser()['name'] ?? 'Admin';
+                                    CsvStore::insert('cash_transactions', $cashData);
+                                }
+                                setFlash('Mill receipt updated.');
+                            }
+                        }
+                    }
+                }
+                redirect('gana-sale?view=' . $id);
+            }
+            if ($action === 'delete_mill_payment') {
+                $paymentId = trim((string)($_POST['payment_id'] ?? ''));
+                $payment = CsvStore::find('payments', $paymentId);
+                if (!$payment || ($payment['party_type'] ?? '') !== 'mill' || (string)($payment['party_id'] ?? '') !== $id || ($payment['direction'] ?? '') !== 'in') {
+                    setFlash('Mill receipt not found.', 'error');
+                } else {
+                    $cashMatches = getMillReceiptCashTransactions($payment, $id);
+                    if (count($cashMatches) > 1) {
+                        setFlash('This receipt has multiple linked cash transactions. Resolve the duplicate cash links before deleting it.', 'error');
+                    } else {
+                        if (!empty($cashMatches)) {
+                            $cashId = (string)$cashMatches[0]['id'];
+                            CsvStore::deleteWhere('cash_transactions', fn($tx) => (string)($tx['id'] ?? '') === $cashId);
+                        }
+                        CsvStore::deleteWhere('payments', fn($row) => (string)($row['id'] ?? '') === $paymentId);
+                        setFlash('Mill receipt deleted.');
+                    }
                 }
                 redirect('gana-sale?view=' . $id);
             }
@@ -313,7 +559,7 @@ function handleGanaRoutes(string $route): bool
             if ($millRec) {
                 $ms = $millStats[$viewMillId] ?? ['entries_count' => 0, 'net_kg' => 0, 'mill_total' => 0, 'received_total' => 0, 'balance' => 0];
                 $mEntries = array_values(array_filter($allEntries, fn($e) => (string)($e['mill_id'] ?? '') === $viewMillId && inDateRange((string)($e['sale_date'] ?? ''), $range)));
-                $mPays = array_values(array_filter(CsvStore::read('payments'), fn($p) => ($p['party_type'] ?? '') === 'mill' && (string)($p['party_id'] ?? '') === $viewMillId));
+                $mPays = array_values(array_filter(CsvStore::read('payments'), fn($p) => ($p['party_type'] ?? '') === 'mill' && (string)($p['party_id'] ?? '') === $viewMillId && ($p['direction'] ?? '') === 'in'));
                 $subInfo = trim(($millRec['phone'] ?? '') . ($millRec['address'] ? ' • ' . $millRec['address'] : ''), ' •');
 
                 Layout::start($millRec['name'] . ' Ledger', '/gana-sale');
@@ -350,6 +596,7 @@ function handleGanaRoutes(string $route): bool
                         $ganaPurchaseHref = 'gana-purchase?' . http_build_query([
                             'focus_purchase' => (string)($entry['gana_purchase_id'] ?? ''),
                             'focus_vehicle' => (string)($entry['vehicle_id'] ?? ''),
+                            'focus_supplier_row' => (string)($entry['gana_purchase_supplier_id'] ?? ''),
                         ]);
                         echo '<tr><td>' . h($entry['sale_date']) . '</td><td><strong>' . h($invNo) . '</strong></td><td>' . h($trName) . '</td><td>' . h($vehicleLabel !== '' ? $vehicleLabel : '—') . '</td><td><span class="badge ' . ($transportPaidByMill ? 'green' : 'amber') . '">' . ($transportPaidByMill ? 'Yes' : 'No') . '</span></td><td>' . h(number_format((float)$entry['net_kg'], 2) . ' KG') . '</td><td>' . h(number_format((float)$entry['katoti_kg'], 2) . ' KG') . '</td><td>' . h(money($entry['mill_rate_per_mann'])) . '</td><td><strong>' . h(money($entry['mill_amount'])) . '</strong></td><td>' . h(money($entry['received_amount'])) . '</td><td><span class="badge ' . ((float)$entry['received_amount'] >= (float)$entry['mill_amount'] ? 'green' : 'amber') . '">' . h($entry['status']) . '</span></td>';
                         if (!empty($entry['gana_purchase_id'])) {
@@ -363,9 +610,10 @@ function handleGanaRoutes(string $route): bool
                 echo '</section>';
 
                 if (!empty($mPays)) {
-                    echo '<section class="panel" style="margin-bottom:18px"><h3>Mill Payment Receipts</h3><div class="table-wrap"><table><thead><tr><th>Date</th><th>Amount</th><th>Note</th></tr></thead><tbody>';
+                    echo '<section class="panel" style="margin-bottom:18px"><h3>Mill Payment Receipts</h3><div class="table-wrap"><table><thead><tr><th>Date</th><th>Amount</th><th>Note</th><th class="no-print">Actions</th></tr></thead><tbody>';
                     foreach (array_reverse($mPays) as $pay) {
-                        echo '<tr><td>' . h($pay['payment_date']) . '</td><td><strong style="color:var(--emerald)">' . h(money($pay['amount'])) . '</strong></td><td>' . h($pay['note']) . '</td></tr>';
+                        $payJson = h(json_encode($pay, JSON_UNESCAPED_UNICODE | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_TAG | JSON_HEX_AMP));
+                        echo '<tr><td>' . h($pay['payment_date']) . '</td><td><strong style="color:var(--emerald)">' . h(money($pay['amount'])) . '</strong></td><td>' . h($pay['note']) . '</td><td class="no-print" style="display:flex;gap:6px"><button type="button" class="btn-icon" title="Edit receipt" onclick=\'openMillPaymentEdit(' . $payJson . ')\'>' . Layout::icon('edit', 14) . '</button><form method="post" data-confirm="Delete this mill receipt?" style="display:inline"><input type="hidden" name="csrf" value="' . h(csrfToken()) . '"><input type="hidden" name="action" value="delete_mill_payment"><input type="hidden" name="id" value="' . h($viewMillId) . '"><input type="hidden" name="payment_id" value="' . h($pay['id']) . '"><button class="btn-icon danger" title="Delete receipt">' . Layout::icon('trash2', 14) . '</button></form></td></tr>';
                     }
                     echo '</tbody></table></div></section>';
                 }
@@ -377,6 +625,12 @@ function handleGanaRoutes(string $route): bool
                 echo '<div class="form-grid"><label>Date<input type="date" name="payment_date" value="' . h(date('Y-m-d')) . '" required></label><label>Note<input type="text" name="note" value="Mill payment received"></label></div>';
                 echo '<div class="form-actions"><button type="button" class="btn-muted" onclick="closeModal(this)">Cancel</button><button type="submit" class="btn-primary">Record Receipt</button></div></form></dialog>';
 
+                echo '<dialog class="modal" id="millPaymentEditModal"><div class="modal-head"><h2>Edit Mill Receipt</h2><button type="button" class="btn-icon" onclick="closeModal(this)">' . Layout::icon('x', 16) . '</button></div>';
+                echo '<form method="post"><input type="hidden" name="csrf" value="' . h(csrfToken()) . '"><input type="hidden" name="action" value="update_mill_payment"><input type="hidden" name="id" value="' . h($viewMillId) . '"><input type="hidden" name="payment_id" id="millPaymentEditId">';
+                echo '<label>Amount (Rs.)<input type="number" step="0.01" min="0.01" name="amount" id="millPaymentEditAmount" required></label>';
+                echo '<div class="form-grid"><label>Date<input type="date" name="payment_date" id="millPaymentEditDate" required></label><label>Note<input type="text" name="note" id="millPaymentEditNote"></label></div>';
+                echo '<div class="form-actions"><button type="button" class="btn-muted" onclick="closeModal(this)">Cancel</button><button type="submit" class="btn-primary">Save Receipt</button></div></form></dialog>';
+
                 echo '<dialog class="modal" id="millEntryModal"><div class="modal-head"><h2>Edit Mill Entry</h2><button type="button" class="btn-icon" onclick="closeModal(this)">' . Layout::icon('x', 16) . '</button></div>';
                 echo '<form method="post"><input type="hidden" name="csrf" value="' . h(csrfToken()) . '"><input type="hidden" name="action" value="update_entry"><input type="hidden" name="id" id="millEntryId">';
                 echo '<div class="form-grid"><label>Date<input type="date" name="sale_date" id="millEntryDate" required></label><label>Rate/Mann (Mill)<input type="number" step="0.01" name="mill_rate_per_mann" id="millEntryRate" required></label></div>';
@@ -385,6 +639,7 @@ function handleGanaRoutes(string $route): bool
                 echo '<div class="form-actions"><button type="button" class="btn-muted" onclick="closeModal(this)">Cancel</button><button type="submit" class="btn-primary">Save Mill Entry</button></div></form></dialog>';
                 echo '<script>
 function openMillEntryEdit(entry){document.getElementById("millEntryId").value=entry.id||"";document.getElementById("millEntryDate").value=entry.sale_date||"";document.getElementById("millEntryRate").value=entry.mill_rate_per_mann||"0";document.getElementById("millEntryReceived").value=entry.received_amount||"0";document.getElementById("millEntryNotes").value=entry.notes||"";openModal("millEntryModal");}
+function openMillPaymentEdit(payment){document.getElementById("millPaymentEditId").value=payment.id||"";document.getElementById("millPaymentEditAmount").value=payment.amount||"";document.getElementById("millPaymentEditDate").value=payment.payment_date||"";document.getElementById("millPaymentEditNote").value=payment.note||"";openModal("millPaymentEditModal");}
 function openMillReceiveModal(bal){
   var b=Math.max(0,parseFloat(bal||0)||0);
   var amt=document.getElementById("millRecAmount");
@@ -471,6 +726,16 @@ function openMillEdit(m){document.getElementById("millModalTitle").textContent="
     }
 
     if ($route === '/gana-purchase') {
+        $printInvoiceId = trim((string)($_GET['print_invoice'] ?? ''));
+        if ($_SERVER['REQUEST_METHOD'] === 'GET' && $printInvoiceId !== '') {
+            $printPurchase = CsvStore::find('gana_purchases', $printInvoiceId);
+            if (!$printPurchase) {
+                setFlash('Gana purchase not found.', 'error');
+                redirect('gana-purchase');
+            }
+            renderGanaPurchaseInvoice($printPurchase);
+            return true;
+        }
         Services::syncGanaTransportPaymentLinks();
         if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             verifyCsrf();
@@ -1043,6 +1308,7 @@ function openMillEdit(m){document.getElementById("millModalTitle").textContent="
         $ganaPurchaseVehicleBreakdowns = Services::getGanaPurchaseVehicleBreakdowns();
         $focusPurchaseId = trim((string)($_GET['focus_purchase'] ?? ''));
         $focusVehicleId = trim((string)($_GET['focus_vehicle'] ?? ''));
+        $focusSupplierRowId = trim((string)($_GET['focus_supplier_row'] ?? ''));
         $list = array_values(array_filter(
             $all,
             fn($r) => (string)($r['id'] ?? '') === $focusPurchaseId || inDateRange((string)($r['purchase_date'] ?? ''), $range)
@@ -1166,9 +1432,12 @@ function openMillEdit(m){document.getElementById("millModalTitle").textContent="
                             ? '<span class="gana-row-relation gana-parent-relation">Parent</span>'
                             : '<span class="gana-row-relation gana-child-relation"><span aria-hidden="true">↳</span> Child</span>');
                     $rowVehicleId = (string)($breakdown['vehicle_id'] ?? '');
+                    $supplierRowId = (string)($breakdown['supplier_row_id'] ?? '');
                     $isFocusRow = !$focusTargetSet
                         && $focusPurchaseId === (string)$r['id']
-                        && ($focusVehicleId !== '' ? $focusVehicleId === $rowVehicleId : $firstVehicleRow);
+                        && ($focusSupplierRowId !== ''
+                            ? $focusSupplierRowId === $supplierRowId
+                            : ($focusVehicleId !== '' ? $focusVehicleId === $rowVehicleId : $firstVehicleRow));
                     if ($isFocusRow) {
                         $focusTargetSet = true;
                     }
@@ -1176,9 +1445,14 @@ function openMillEdit(m){document.getElementById("millModalTitle").textContent="
                     if ($isFocusRow) {
                         $rowClass = trim($rowClass . ' gana-purchase-focus-target gana-purchase-focus-pop');
                     }
-                    $rowId = 'gana-purchase-row-' . (string)$r['id'] . '-vehicle-' . $rowVehicleId;
+                    $childRowId = (string)($breakdown['supplier_row_id'] ?? $rowVehicleId);
+                    $rowId = 'gana-purchase-row-' . (string)$r['id'] . '-child-' . $childRowId;
                     echo '<tr id="' . h($rowId) . '" class="' . h($rowClass) . '" data-search-item><td><strong>' . h($r['invoice_number']) . '</strong>' . $rowRelation . '</td><td>' . h($r['purchase_date']) . '</td><td>' . h($millName) . '</td><td>' . h($trName ?: '—') . '</td><td>' . h($vehicleName !== '' ? $vehicleName : '—') . '</td><td>' . h($vehicleNumber !== '' ? $vehicleNumber : '—') . '</td><td>' . h(formatMannKg((float)$breakdown['net_kg'])) . '</td><td>' . h(money($displayBill)) . '</td><td><span class="badge ' . ($soldOut ? 'gray' : 'green') . '">' . h($r['status'] ?: 'Active') . '</span></td>';
                     echo '<td>';
+                    if ($firstVehicleRow) {
+                        $printInvoiceHref = 'gana-purchase?' . http_build_query(['print_invoice' => (string)$r['id']]);
+                        echo '<a href="' . h($printInvoiceHref) . '" target="_blank" rel="noopener" class="btn-icon" title="Print / Save Invoice as PDF">' . Layout::icon('printer', 14) . '</a>';
+                    }
                     if ($firstVehicleRow && !$soldOut) {
                         $editJson = h(json_encode(['purchase' => $r, 'rows' => $purchaseEditRows], JSON_UNESCAPED_UNICODE));
                         echo '<button type="button" class="btn-icon" title="Edit" onclick=\'openGanaPurEdit(' . $editJson . ')\'>' . Layout::icon('edit', 14) . '</button>';

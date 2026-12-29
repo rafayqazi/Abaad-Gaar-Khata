@@ -458,6 +458,40 @@ function openSupplierPay(data) {
                 $gRows = array_filter(CsvStore::read('gana_purchase_suppliers'), fn($g) => (string)($g['supplier_id'] ?? '') === $viewId);
                 $gpMap = Services::indexBy(CsvStore::read('gana_purchases'));
                 $payRows = array_filter(CsvStore::read('payments'), fn($pay) => ($pay['party_type'] ?? '') === 'supplier' && (string)($pay['party_id'] ?? '') === $viewId);
+                $ledgerTimestamp = static function (array $record, string $fallback): int {
+                    $value = trim((string)($record['created_at'] ?? ''));
+                    $timestamp = strtotime($value !== '' ? $value : $fallback);
+                    return $timestamp === false ? 0 : $timestamp;
+                };
+                $ledgerEntries = [];
+                $ledgerSequence = 0;
+                foreach ($pRows as $p) {
+                    $ledgerEntries[] = [
+                        'kind' => 'wheat',
+                        'sort_at' => $ledgerTimestamp($p, (string)($p['purchase_date'] ?? '')),
+                        'sequence' => $ledgerSequence++,
+                        'record' => $p,
+                    ];
+                }
+                foreach ($gRows as $g) {
+                    $gp = $gpMap[(string)($g['gana_purchase_id'] ?? '')] ?? [];
+                    $fallback = (string)($gp['created_at'] ?? $gp['purchase_date'] ?? '');
+                    $ledgerEntries[] = [
+                        'kind' => 'gana',
+                        'sort_at' => $ledgerTimestamp($g, $fallback),
+                        'sequence' => $ledgerSequence++,
+                        'record' => $g,
+                    ];
+                }
+                foreach ($payRows as $pay) {
+                    $ledgerEntries[] = [
+                        'kind' => 'payment',
+                        'sort_at' => $ledgerTimestamp($pay, (string)($pay['payment_date'] ?? '')),
+                        'sequence' => $ledgerSequence++,
+                        'record' => $pay,
+                    ];
+                }
+                usort($ledgerEntries, fn($a, $b) => ($a['sort_at'] <=> $b['sort_at']) ?: ($a['sequence'] <=> $b['sequence']));
 
                 echo '<div class="kpi-grid">';
                 echo '<div class="kpi-card"><div><span>Opening Balance</span><strong>' . h(money($st['opening'])) . '</strong></div><div class="kpi-icon">' . Layout::icon('wallet', 20) . '</div></div>';
@@ -467,27 +501,31 @@ function openSupplierPay(data) {
                 echo '</div>';
 
                 echo '<section class="panel"><h3>Ledger Entries</h3><div class="table-wrap"><table><thead><tr><th>Ref / Invoice</th><th>Type</th><th>Date</th><th>Net KG</th><th>Payable</th><th>Paid</th><th>Actions</th></tr></thead><tbody>';
-                foreach ($pRows as $p) {
-                    echo '<tr><td><strong>' . h($p['invoice_number']) . '</strong></td><td>Wheat Purchase</td><td>' . h($p['purchase_date']) . '</td><td>' . number_format((float)$p['net_kg'], 0) . ' kg</td><td>' . h(money($p['net_payable'])) . '</td><td>' . h(money($p['paid_amount'])) . '</td>';
-                    echo '<td class="no-print"><form method="post" data-confirm="Delete this ledger purchase entry?" style="display:inline"><input type="hidden" name="csrf" value="' . h(csrfToken()) . '"><input type="hidden" name="action" value="delete_ledger_trip"><input type="hidden" name="ledger_id" value="' . h($viewId) . '"><input type="hidden" name="trip_type" value="wheat"><input type="hidden" name="trip_id" value="' . h($p['id']) . '"><button class="btn-icon danger" title="Delete Purchase">' . Layout::icon('trash2', 14) . '</button></form></td></tr>';
-                }
-                foreach ($gRows as $g) {
-                    $gp = $gpMap[(string)($g['gana_purchase_id'] ?? '')] ?? [];
-                    $focusVehicleId = trim((string)($g['vehicle_id'] ?? ''));
-                    if ($focusVehicleId === '') {
-                        $focusVehicleId = (string)($gp['vehicle_id'] ?? '');
+                foreach ($ledgerEntries as $ledgerEntry) {
+                    if ($ledgerEntry['kind'] === 'wheat') {
+                        $p = $ledgerEntry['record'];
+                        echo '<tr><td><strong>' . h($p['invoice_number']) . '</strong></td><td>Wheat Purchase</td><td>' . h($p['purchase_date']) . '</td><td>' . number_format((float)$p['net_kg'], 0) . ' kg</td><td>' . h(money($p['net_payable'])) . '</td><td>' . h(money($p['paid_amount'])) . '</td>';
+                        echo '<td class="no-print"><form method="post" data-confirm="Delete this ledger purchase entry?" style="display:inline"><input type="hidden" name="csrf" value="' . h(csrfToken()) . '"><input type="hidden" name="action" value="delete_ledger_trip"><input type="hidden" name="ledger_id" value="' . h($viewId) . '"><input type="hidden" name="trip_type" value="wheat"><input type="hidden" name="trip_id" value="' . h($p['id']) . '"><button class="btn-icon danger" title="Delete Purchase">' . Layout::icon('trash2', 14) . '</button></form></td></tr>';
+                    } elseif ($ledgerEntry['kind'] === 'gana') {
+                        $g = $ledgerEntry['record'];
+                        $gp = $gpMap[(string)($g['gana_purchase_id'] ?? '')] ?? [];
+                        $focusVehicleId = trim((string)($g['vehicle_id'] ?? ''));
+                        if ($focusVehicleId === '') {
+                            $focusVehicleId = (string)($gp['vehicle_id'] ?? '');
+                        }
+                        $ganaPurchaseHref = 'gana-purchase?' . http_build_query([
+                            'focus_purchase' => (string)($g['gana_purchase_id'] ?? ''),
+                            'focus_vehicle' => $focusVehicleId,
+                            'focus_supplier_row' => (string)($g['id'] ?? ''),
+                        ]);
+                        echo '<tr><td><strong>' . h($gp['invoice_number'] ?? 'GAN') . '</strong></td><td>Gana Purchase</td><td>' . h($gp['purchase_date'] ?? '') . '</td><td>' . number_format((float)$g['net_kg'], 0) . ' kg</td><td>' . h(money($g['amount'])) . '</td><td>' . h(money($g['paid_amount'])) . '</td>';
+                        echo '<td class="no-print"><a href="' . h($ganaPurchaseHref) . '" class="btn-icon" title="Open this entry in Gana Purchase">' . Layout::icon('edit', 14) . '</a></td></tr>';
+                    } else {
+                        $pay = $ledgerEntry['record'];
+                        $payJson = h(json_encode($pay, JSON_UNESCAPED_UNICODE));
+                        echo '<tr><td>Settlement</td><td>Payment</td><td>' . h($pay['payment_date']) . '</td><td>—</td><td>—</td><td><strong>' . h(money($pay['amount'])) . '</strong></td>';
+                        echo '<td class="no-print" style="display:flex;gap:6px"><button type="button" class="btn-icon" title="Edit Payment" onclick=\'openLedgerPaymentEdit(' . $payJson . ', ' . h(json_encode($viewId)) . ')\'>' . Layout::icon('edit', 14) . '</button><form method="post" data-confirm="Delete this payment entry?" style="display:inline"><input type="hidden" name="csrf" value="' . h(csrfToken()) . '"><input type="hidden" name="action" value="delete_ledger_payment"><input type="hidden" name="ledger_id" value="' . h($viewId) . '"><input type="hidden" name="payment_id" value="' . h($pay['id']) . '"><button class="btn-icon danger" title="Delete Payment">' . Layout::icon('trash2', 14) . '</button></form></td></tr>';
                     }
-                    $ganaPurchaseHref = 'gana-purchase?' . http_build_query([
-                        'focus_purchase' => (string)($g['gana_purchase_id'] ?? ''),
-                        'focus_vehicle' => $focusVehicleId,
-                    ]);
-                    echo '<tr><td><strong>' . h($gp['invoice_number'] ?? 'GAN') . '</strong></td><td>Gana Purchase</td><td>' . h($gp['purchase_date'] ?? '') . '</td><td>' . number_format((float)$g['net_kg'], 0) . ' kg</td><td>' . h(money($g['amount'])) . '</td><td>' . h(money($g['paid_amount'])) . '</td>';
-                    echo '<td class="no-print"><a href="' . h($ganaPurchaseHref) . '" class="btn-icon" title="Open this entry in Gana Purchase">' . Layout::icon('edit', 14) . '</a></td></tr>';
-                }
-                foreach ($payRows as $pay) {
-                    $payJson = h(json_encode($pay, JSON_UNESCAPED_UNICODE));
-                    echo '<tr><td>Settlement</td><td>Payment</td><td>' . h($pay['payment_date']) . '</td><td>—</td><td>—</td><td><strong>' . h(money($pay['amount'])) . '</strong></td>';
-                    echo '<td class="no-print" style="display:flex;gap:6px"><button type="button" class="btn-icon" title="Edit Payment" onclick=\'openLedgerPaymentEdit(' . $payJson . ', ' . h(json_encode($viewId)) . ')\'>' . Layout::icon('edit', 14) . '</button><form method="post" data-confirm="Delete this payment entry?" style="display:inline"><input type="hidden" name="csrf" value="' . h(csrfToken()) . '"><input type="hidden" name="action" value="delete_ledger_payment"><input type="hidden" name="ledger_id" value="' . h($viewId) . '"><input type="hidden" name="payment_id" value="' . h($pay['id']) . '"><button class="btn-icon danger" title="Delete Payment">' . Layout::icon('trash2', 14) . '</button></form></td></tr>';
                 }
                 if (empty($pRows) && empty($gRows) && empty($payRows)) echo '<tr><td colspan="7" style="text-align:center;color:var(--muted)">No ledger entries yet.</td></tr>';
                 echo '</tbody></table></div></section>';
@@ -578,6 +616,7 @@ function openSupplierPay(data) {
                         $ganaPurchaseHref = 'gana-purchase?' . http_build_query([
                             'focus_purchase' => (string)($gp['id'] ?? ''),
                             'focus_vehicle' => (string)($breakdown['vehicle_id'] ?? ''),
+                            'focus_supplier_row' => (string)($breakdown['supplier_row_id'] ?? ''),
                         ]);
                         echo '<tr><td><strong>' . h($gp['invoice_number']) . '</strong></td><td>' . storeLabel('Gana Purchase', 'Cotton Purchase') . '</td><td>' . h($vn) . '</td><td>Composite</td><td>' . h($gp['purchase_date']) . '</td><td>' . number_format((float)$breakdown['gross_kg'], 0) . ' kg</td><td>' . h(money($breakdown['transport_rent'] ?? 0)) . ' / <strong>' . h(money($gpPaid)) . '</strong>' . $paidByMillNote . '</td>';
                         echo '<td class="no-print"><a href="' . h($ganaPurchaseHref) . '" class="btn-icon" title="Open this vehicle entry in Gana Purchase">' . Layout::icon('edit', 14) . '</a></td></tr>';

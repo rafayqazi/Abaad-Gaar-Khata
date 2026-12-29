@@ -59,12 +59,12 @@ final class Layout
                 ['/gana-sale', storeLabel('Gana Mill', 'Cotton Mill'), 'shopping-bag'],
             ],
             'Master Records' => [
-                ['/farmers', 'Farmers', 'users'],
+                // ['/farmers', 'Farmers', 'users'],
                 ['/suppliers', 'Suppliers', 'contact'],
                 ['/vehicles', 'Transporter', 'truck'],
             ],
             'Finance' => [
-                ['/receivable-payable', 'Receivable & Payable', 'arrow-left-right'],
+                // ['/receivable-payable', 'Receivable & Payable', 'arrow-left-right'],
                 ['/expenses', 'Expenses', 'receipt'],
                 ['/reports', 'Reports', 'file-text'],
             ],

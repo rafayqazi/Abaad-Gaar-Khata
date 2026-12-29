@@ -293,6 +293,7 @@ final class Services
 
         $suppliers = self::indexBy(CsvStore::read('suppliers'));
         $customers = self::indexBy(CsvStore::read('customers'));
+        $mills = self::indexBy(CsvStore::read('mills'));
         $transporters = self::indexBy(CsvStore::read('transporters'));
         $vehicles = self::indexBy(CsvStore::read('vehicles'));
 
@@ -416,6 +417,8 @@ final class Services
                 $partyName = $customers[$partyId]['name'] ?? '';
             } elseif ($partyType === 'supplier') {
                 $partyName = $suppliers[$partyId]['name'] ?? '';
+            } elseif ($partyType === 'mill') {
+                $partyName = $mills[$partyId]['name'] ?? 'Mill';
             } elseif ($partyType === 'transporter') {
                 $partyName = $transporters[$partyId]['name'] ?? '';
             } elseif ($partyType === 'vehicle') {
@@ -450,7 +453,9 @@ final class Services
                     'bank_account_id' => (string)($payment['bank_account_id'] ?? ''),
                     'category' => $partyType === 'customer'
                         ? 'Customer Receipt'
-                        : ($partyType === 'supplier' ? 'Supplier Payment' : 'Ledger Payment'),
+                        : ($partyType === 'mill'
+                            ? 'Gana Mill Receipt'
+                            : ($partyType === 'supplier' ? 'Supplier Payment' : 'Ledger Payment')),
                     'party_name' => $partyName,
                     'reference_type' => 'settlement',
                     'reference_id' => (string)$payment['id'],
@@ -482,7 +487,6 @@ final class Services
                 if (isset($advanceKeptByPurchase[$purchaseId])) {
                     continue;
                 }
-                $pay['amount'] = (string)$paidOnPurchase;
                 $advanceKeptByPurchase[$purchaseId] = true;
             }
             $deduplicatedPayments[] = $pay;
@@ -545,6 +549,10 @@ final class Services
         $advanceByPurchase = [];
         $settlementByTransporter = [];
         $settlementByVehicle = [];
+        $supplierRowsByPurchase = [];
+        foreach (CsvStore::read('gana_purchase_suppliers') as $row) {
+            $supplierRowsByPurchase[(string)($row['gana_purchase_id'] ?? '')][] = $row;
+        }
         foreach ($payments as $pay) {
             $amount = (float)($pay['amount'] ?? 0);
             if ($amount <= 0) {
@@ -567,9 +575,6 @@ final class Services
 
         foreach ($purchases as $purchase) {
             $purchaseId = (string)($purchase['id'] ?? '');
-            $rent = (float)($purchase['transport_rent'] ?? 0);
-            $paid = (float)($advanceByPurchase[$purchaseId] ?? 0);
-
             $vehicleId = (string)($purchase['vehicle_id'] ?? '');
             $transporterId = (string)($purchase['transporter_id'] ?? '');
             $vehicle = $vehicles[$vehicleId] ?? null;
@@ -577,17 +582,117 @@ final class Services
                 $transporterId = (string)($vehicle['transporter_id'] ?? '');
             }
 
-            $settlement = $settlementByVehicle[$vehicleId] ?? 0.0;
-            if ($settlement <= 0.001 && $transporterId !== '') {
-                $settlement = $settlementByTransporter[$transporterId] ?? 0.0;
+            $supplierRows = $supplierRowsByPurchase[$purchaseId] ?? [];
+            $transportableNetKg = 0.0;
+            foreach ($supplierRows as $row) {
+                $rowByMill = array_key_exists('transport_paid_by_mill', $row)
+                    ? (string)$row['transport_paid_by_mill'] === '1'
+                    : (string)($purchase['transport_paid_by_mill'] ?? '0') === '1';
+                if (!$rowByMill) {
+                    $transportableNetKg += (float)($row['net_kg'] ?? $row['gross_kg'] ?? 0);
+                }
             }
-            $settlementForPurchase = min(max(0.0, $rent - $paid), $settlement);
-            $paid = min($rent, round($paid + $settlementForPurchase, 2));
-            if ($vehicleId !== '' && isset($settlementByVehicle[$vehicleId])) {
-                $settlementByVehicle[$vehicleId] = round(max(0.0, $settlementByVehicle[$vehicleId] - $settlementForPurchase), 2);
+            $rentRows = [];
+            foreach ($supplierRows as $row) {
+                $rowVehicleId = trim((string)($row['vehicle_id'] ?? ''));
+                if ($rowVehicleId === '') {
+                    $rowVehicleId = $vehicleId;
+                }
+                $rowByMill = array_key_exists('transport_paid_by_mill', $row)
+                    ? (string)$row['transport_paid_by_mill'] === '1'
+                    : (string)($purchase['transport_paid_by_mill'] ?? '0') === '1';
+                $netKg = (float)($row['net_kg'] ?? $row['gross_kg'] ?? 0);
+                $weightShare = $transportableNetKg > 0 ? $netKg / $transportableNetKg : 0.0;
+                $rent = $rowByMill
+                    ? 0.0
+                    : (isset($row['transport_rent']) && $row['transport_rent'] !== ''
+                        ? (float)$row['transport_rent']
+                        : (float)($purchase['transport_rent'] ?? 0) * $weightShare);
+                $paid = $rowByMill ? 0.0 : max(0.0, (float)($row['transport_rent_paid'] ?? 0));
+                $rentRows[] = [
+                    'id' => (string)($row['id'] ?? ''),
+                    'vehicle_id' => $rowVehicleId,
+                    'rent' => $rent,
+                    'paid' => min($rent, $paid),
+                ];
             }
+            if (empty($rentRows) && (string)($purchase['transport_paid_by_mill'] ?? '0') !== '1') {
+                $rentRows[] = [
+                    'id' => '',
+                    'vehicle_id' => $vehicleId,
+                    'rent' => max(0.0, (float)($purchase['transport_rent'] ?? 0)),
+                    'paid' => 0.0,
+                ];
+            }
+
+            $addPaymentToRows = static function (array &$rows, float $amount, ?string $targetVehicleId = null): float {
+                $eligibleOutstanding = 0.0;
+                foreach ($rows as $row) {
+                    if ($targetVehicleId !== null && $row['vehicle_id'] !== $targetVehicleId) {
+                        continue;
+                    }
+                    $eligibleOutstanding += max(0.0, $row['rent'] - $row['paid']);
+                }
+                $remainingToAllocate = min(max(0.0, $amount), $eligibleOutstanding);
+                $allocated = $remainingToAllocate;
+                foreach ($rows as &$row) {
+                    if ($targetVehicleId !== null && $row['vehicle_id'] !== $targetVehicleId) {
+                        continue;
+                    }
+                    $outstanding = max(0.0, $row['rent'] - $row['paid']);
+                    if ($outstanding <= 0 || $eligibleOutstanding <= 0 || $remainingToAllocate <= 0) {
+                        continue;
+                    }
+                    $addition = min($outstanding, round($remainingToAllocate * ($outstanding / $eligibleOutstanding), 2));
+                    $row['paid'] = round($row['paid'] + $addition, 2);
+                    $remainingToAllocate = round($remainingToAllocate - $addition, 2);
+                    $eligibleOutstanding = round($eligibleOutstanding - $outstanding, 2);
+                }
+                unset($row);
+                return round($allocated - $remainingToAllocate, 2);
+            };
+
+            $advanceTarget = min(
+                max(0.0, (float)($advanceByPurchase[$purchaseId] ?? 0)),
+                array_sum(array_map(fn($row) => (float)$row['rent'], $rentRows))
+            );
+            $rowPaidTotal = array_sum(array_map(fn($row) => (float)$row['paid'], $rentRows));
+            if ($advanceTarget > $rowPaidTotal + 0.009) {
+                $addPaymentToRows($rentRows, $advanceTarget - $rowPaidTotal);
+            } elseif ($rowPaidTotal > $advanceTarget + 0.009) {
+                $removeAmount = $rowPaidTotal - $advanceTarget;
+                $remainingPaid = $rowPaidTotal;
+                foreach ($rentRows as &$row) {
+                    if ($row['paid'] <= 0 || $remainingPaid <= 0) {
+                        continue;
+                    }
+                    $removal = min($row['paid'], round($removeAmount * ($row['paid'] / $remainingPaid), 2));
+                    $row['paid'] = round($row['paid'] - $removal, 2);
+                    $removeAmount = round($removeAmount - $removal, 2);
+                    $remainingPaid = round($remainingPaid - $row['paid'] - $removal, 2);
+                }
+                unset($row);
+            }
+
+            $rowVehicleIds = array_unique(array_column($rentRows, 'vehicle_id'));
+            foreach ($rowVehicleIds as $rowVehicleId) {
+                $vehicleSettlement = (float)($settlementByVehicle[$rowVehicleId] ?? 0.0);
+                if ($vehicleSettlement <= 0.009) {
+                    continue;
+                }
+                $applied = $addPaymentToRows($rentRows, $vehicleSettlement, (string)$rowVehicleId);
+                $settlementByVehicle[$rowVehicleId] = round(max(0.0, $vehicleSettlement - $applied), 2);
+            }
+
+            $paidBeforeTransporterSettlement = array_sum(array_map(fn($row) => (float)$row['paid'], $rentRows));
+            $transportSettlement = $transporterId !== '' ? (float)($settlementByTransporter[$transporterId] ?? 0.0) : 0.0;
+            $appliedTransportSettlement = $addPaymentToRows($rentRows, $transportSettlement);
+            $paid = min(
+                array_sum(array_map(fn($row) => (float)$row['rent'], $rentRows)),
+                round($paidBeforeTransporterSettlement + $appliedTransportSettlement, 2)
+            );
             if ($transporterId !== '' && isset($settlementByTransporter[$transporterId])) {
-                $settlementByTransporter[$transporterId] = round(max(0.0, $settlementByTransporter[$transporterId] - $settlementForPurchase), 2);
+                $settlementByTransporter[$transporterId] = round(max(0.0, $transportSettlement - $appliedTransportSettlement), 2);
             }
             CsvStore::update('gana_purchases', $purchaseId, ['transport_rent_paid' => (string)$paid]);
 
@@ -595,22 +700,51 @@ final class Services
                 CsvStore::read('gana_mill_entries'),
                 fn($entry) => (string)($entry['gana_purchase_id'] ?? '') === $purchaseId
             ));
-            $netTotal = array_sum(array_map(fn($entry) => (float)($entry['net_kg'] ?? 0), $entries));
-            $paidAllocated = 0.0;
-            foreach ($entries as $index => $entry) {
-                $isLast = $index === array_key_last($entries);
-                $share = $isLast
-                    ? round($rent - $paidAllocated, 2)
-                    : round($rent * ((float)($entry['net_kg'] ?? 0) / ($netTotal > 0 ? $netTotal : 1)), 2);
-                $paidShare = $isLast
-                    ? round($paid - $paidAllocated, 2)
-                    : round($paid * ((float)($entry['net_kg'] ?? 0) / ($netTotal > 0 ? $netTotal : 1)), 2);
-                $paidAllocated = round($paidAllocated + $paidShare, 2);
+            $entriesBySupplierRow = [];
+            foreach ($entries as $entry) {
+                $entriesBySupplierRow[(string)($entry['gana_purchase_supplier_id'] ?? '')] = $entry;
+            }
+            $updatedEntryIds = [];
+            $matchedRent = 0.0;
+            $matchedPaid = 0.0;
+            foreach ($rentRows as $row) {
+                if ($row['id'] === '' || !isset($entriesBySupplierRow[$row['id']])) {
+                    continue;
+                }
+                $entry = $entriesBySupplierRow[$row['id']];
+                $remainingShare = max(0.0, round($row['rent'] - $row['paid'], 2));
+                $matchedRent += $row['rent'];
+                $matchedPaid += $row['paid'];
                 CsvStore::update('gana_mill_entries', (string)$entry['id'], [
-                    'transport_rent_share' => (string)$share,
-                    'transport_rent_paid_share' => (string)$paidShare,
-                    'transport_rent_remaining_share' => (string)max(0.0, round($share - $paidShare, 2)),
+                    'transport_rent_share' => (string)$row['rent'],
+                    'transport_rent_paid_share' => (string)$row['paid'],
+                    'transport_rent_remaining_share' => (string)$remainingShare,
                 ]);
+                $updatedEntryIds[(string)$entry['id']] = true;
+            }
+            $unmatchedEntries = array_values(array_filter($entries, fn($entry) => !isset($updatedEntryIds[(string)($entry['id'] ?? '')])));
+            if (empty($rentRows) || !empty($unmatchedEntries)) {
+                $netTotal = array_sum(array_map(fn($entry) => (float)($entry['net_kg'] ?? 0), $unmatchedEntries));
+                $unmatchedRent = max(0.0, array_sum(array_map(fn($row) => (float)$row['rent'], $rentRows)) - $matchedRent);
+                $unmatchedPaid = max(0.0, array_sum(array_map(fn($row) => (float)$row['paid'], $rentRows)) - $matchedPaid);
+                $rentAllocated = 0.0;
+                $paidAllocated = 0.0;
+                foreach ($unmatchedEntries as $index => $entry) {
+                    $isLast = $index === array_key_last($unmatchedEntries);
+                    $share = $isLast
+                        ? round($unmatchedRent - $rentAllocated, 2)
+                        : round($unmatchedRent * ((float)($entry['net_kg'] ?? 0) / ($netTotal > 0 ? $netTotal : 1)), 2);
+                    $paidShare = $isLast
+                        ? round($unmatchedPaid - $paidAllocated, 2)
+                        : round($unmatchedPaid * ((float)($entry['net_kg'] ?? 0) / ($netTotal > 0 ? $netTotal : 1)), 2);
+                    $rentAllocated = round($rentAllocated + $share, 2);
+                    $paidAllocated = round($paidAllocated + $paidShare, 2);
+                    CsvStore::update('gana_mill_entries', (string)$entry['id'], [
+                        'transport_rent_share' => (string)$share,
+                        'transport_rent_paid_share' => (string)$paidShare,
+                        'transport_rent_remaining_share' => (string)max(0.0, round($share - $paidShare, 2)),
+                    ]);
+                }
             }
         }
     }
@@ -655,6 +789,53 @@ final class Services
         return $stats;
     }
 
+    public static function recordMillReceipt(string $millId, float $amount, string $date, string $note, string $createdBy = 'Admin'): array
+    {
+        $mill = CsvStore::find('mills', $millId);
+        if ($mill === null) {
+            throw new InvalidArgumentException('Mill not found.');
+        }
+        if ($amount <= 0) {
+            throw new InvalidArgumentException('Receipt amount must be greater than zero.');
+        }
+        if (trim($date) === '') {
+            throw new InvalidArgumentException('Receipt date is required.');
+        }
+
+        $balance = max(0.0, (float)(self::getAllMillStats()[$millId]['balance'] ?? 0));
+        if ($amount > $balance + 0.009) {
+            throw new InvalidArgumentException('Receipt cannot exceed the outstanding mill balance of ' . number_format($balance, 2) . '.');
+        }
+
+        $payment = CsvStore::insert('payments', [
+            'party_type' => 'mill',
+            'party_id' => $millId,
+            'direction' => 'in',
+            'amount' => (string)$amount,
+            'payment_date' => $date,
+            'reference_type' => 'settlement',
+            'reference_id' => '',
+            'account_type' => 'cash',
+            'bank_account_id' => '',
+            'note' => $note,
+        ]);
+        CsvStore::insert('cash_transactions', [
+            'date' => $date,
+            'type' => 'in',
+            'amount' => (string)$amount,
+            'account_type' => 'cash',
+            'bank_account_id' => '',
+            'category' => 'Gana Mill Receipt',
+            'party_name' => $mill['name'] ?? 'Mill',
+            'reference_type' => 'settlement',
+            'reference_id' => (string)$payment['id'],
+            'description' => $note,
+            'created_by' => $createdBy,
+        ]);
+
+        return $payment;
+    }
+
     public static function getMillReceiptStatus(float $received, float $bill): string
     {
         if ($received <= 0.009) {
@@ -667,10 +848,19 @@ final class Services
     {
         $purchases = self::indexBy(CsvStore::read('gana_purchases'));
         $supplierRowsByPurchase = [];
+        $millPaidBySupplierRow = [];
         foreach (CsvStore::read('gana_purchase_suppliers') as $row) {
             $purchaseId = (string)($row['gana_purchase_id'] ?? '');
             if ($purchaseId !== '') {
                 $supplierRowsByPurchase[$purchaseId][] = $row;
+            }
+        }
+        foreach (CsvStore::read('gana_mill_entries') as $entry) {
+            $purchaseId = (string)($entry['gana_purchase_id'] ?? '');
+            $supplierRowId = (string)($entry['gana_purchase_supplier_id'] ?? '');
+            $paidShare = (string)($entry['transport_rent_paid_share'] ?? '');
+            if ($purchaseId !== '' && $supplierRowId !== '' && $paidShare !== '') {
+                $millPaidBySupplierRow[$purchaseId][$supplierRowId] = (float)$paidShare;
             }
         }
 
@@ -702,7 +892,7 @@ final class Services
                 }
             }
 
-            foreach ($supplierRows as $row) {
+            foreach ($supplierRows as $index => $row) {
                 $vehicleId = trim((string)($row['vehicle_id'] ?? ''));
                 if ($vehicleId === '') {
                     $vehicleId = (string)($purchase['vehicle_id'] ?? '');
@@ -711,6 +901,7 @@ final class Services
                     ? (string)$row['transport_paid_by_mill'] === '1'
                     : (string)($purchase['transport_paid_by_mill'] ?? '0') === '1';
                 $netKg = (float)($row['net_kg'] ?? $row['gross_kg'] ?? 0);
+                $supplierRowId = trim((string)($row['id'] ?? ''));
                 $rent = 0.0;
                 $paid = 0.0;
                 if (!$rowByMill) {
@@ -718,30 +909,24 @@ final class Services
                     $rent = isset($row['transport_rent']) && $row['transport_rent'] !== ''
                         ? (float)$row['transport_rent']
                         : (float)($purchase['transport_rent'] ?? 0) * $weightShare;
-                    $paid = isset($row['transport_rent_paid']) && $row['transport_rent_paid'] !== ''
-                        ? (float)$row['transport_rent_paid']
-                        : (float)($purchase['transport_rent_paid'] ?? 0) * $weightShare;
+                    $paid = array_key_exists($supplierRowId, $millPaidBySupplierRow[$purchaseId] ?? [])
+                        ? (float)$millPaidBySupplierRow[$purchaseId][$supplierRowId]
+                        : (isset($row['transport_rent_paid']) && $row['transport_rent_paid'] !== ''
+                            ? (float)$row['transport_rent_paid']
+                            : (float)($purchase['transport_rent_paid'] ?? 0) * $weightShare);
                 }
 
-                if (!isset($breakdowns[(string)$purchaseId][$vehicleId])) {
-                    $breakdowns[(string)$purchaseId][$vehicleId] = [
-                        'vehicle_id' => $vehicleId,
-                        'gross_kg' => 0.0,
-                        'net_kg' => 0.0,
-                        'transport_rent' => 0.0,
-                        'transport_rent_paid' => 0.0,
-                        'transport_paid_by_mill' => true,
-                        'supplier_rows' => [],
-                    ];
-                }
-                $group = &$breakdowns[(string)$purchaseId][$vehicleId];
-                $group['gross_kg'] += (float)($row['gross_kg'] ?? $row['net_kg'] ?? 0);
-                $group['net_kg'] += $netKg;
-                $group['transport_rent'] += $rent;
-                $group['transport_rent_paid'] += $paid;
-                $group['transport_paid_by_mill'] = $group['transport_paid_by_mill'] && $rowByMill;
-                $group['supplier_rows'][] = $row;
-                unset($group);
+                $breakdownKey = $supplierRowId !== '' ? $supplierRowId : 'row-' . $index;
+                $breakdowns[(string)$purchaseId][$breakdownKey] = [
+                    'supplier_row_id' => $supplierRowId,
+                    'vehicle_id' => $vehicleId,
+                    'gross_kg' => (float)($row['gross_kg'] ?? $row['net_kg'] ?? 0),
+                    'net_kg' => $netKg,
+                    'transport_rent' => $rent,
+                    'transport_rent_paid' => $paid,
+                    'transport_paid_by_mill' => $rowByMill,
+                    'supplier_rows' => [$row],
+                ];
             }
 
             $purchaseBreakdowns = &$breakdowns[(string)$purchaseId];
@@ -750,7 +935,15 @@ final class Services
                 (float)($purchase['transport_rent_paid'] ?? 0),
                 array_sum(array_map(fn($row) => (float)$row['transport_rent'], $purchaseBreakdowns))
             ));
-            if (abs($targetPaid - $breakdownPaid) > 0.009) {
+            $hasCompleteMillPaidShares = !empty($purchaseBreakdowns);
+            foreach ($purchaseBreakdowns as $row) {
+                $supplierRowId = (string)($row['supplier_row_id'] ?? '');
+                if ($supplierRowId === '' || !array_key_exists($supplierRowId, $millPaidBySupplierRow[(string)$purchaseId] ?? [])) {
+                    $hasCompleteMillPaidShares = false;
+                    break;
+                }
+            }
+            if (!$hasCompleteMillPaidShares && abs($targetPaid - $breakdownPaid) > 0.009) {
                 if ($targetPaid > $breakdownPaid) {
                     $remainingToAllocate = $targetPaid - $breakdownPaid;
                     $remainingOutstanding = array_sum(array_map(
@@ -822,16 +1015,14 @@ final class Services
         foreach ($transporters as $t) {
             $tid = (string)$t['id'];
             $vList = $transporterVehicles[$tid] ?? [];
-            $activeVList = array_values(array_filter(
-                $vList,
-                fn($vehicle) => (string)($vehicle['active'] ?? '1') !== '0'
-            ));
             $vIds = array_map(fn($v) => (string)$v['id'], $vList);
             $vRent = [];
             $vPaid = [];
+            $vHasGanaTrip = [];
             foreach ($vIds as $vid) {
                 $vRent[$vid] = 0.0;
                 $vPaid[$vid] = 0.0;
+                $vHasGanaTrip[$vid] = false;
             }
             $trips = 0;
             $totalKg = 0.0;
@@ -870,6 +1061,9 @@ final class Services
                         }
                         if ($gpVid !== '' && isset($vPaid[$gpVid])) {
                             $vPaid[$gpVid] += $paidAmt;
+                            if ($rAmt > 0.009) {
+                                $vHasGanaTrip[$gpVid] = true;
+                            }
                         }
                     }
                 }
@@ -879,13 +1073,13 @@ final class Services
                 $pid = (string)($pay['party_id'] ?? '');
                 $amt = (float)($pay['amount'] ?? 0);
                 $referenceType = (string)($pay['reference_type'] ?? '');
-                if (!$hasGanaTrip && $referenceType === 'settlement' && $pt === 'transporter' && $pid === $tid) {
-                    $paidTotal += $amt;
-                } elseif (!$hasGanaTrip && $referenceType === 'settlement' && $pt === 'vehicle' && in_array($pid, $vIds, true)) {
+                if ($referenceType === 'settlement' && $pt === 'vehicle' && in_array($pid, $vIds, true) && empty($vHasGanaTrip[$pid])) {
                     $paidTotal += $amt;
                     if (isset($vPaid[$pid])) {
                         $vPaid[$pid] += $amt;
                     }
+                } elseif (!$hasGanaTrip && $referenceType === 'settlement' && $pt === 'transporter' && $pid === $tid) {
+                    $paidTotal += $amt;
                 } elseif ($referenceType !== 'gana_purchase' && $referenceType !== 'settlement' && $pt === 'transporter' && $pid === $tid) {
                     $paidTotal += $amt;
                 } elseif ($referenceType !== 'gana_purchase' && $referenceType !== 'settlement' && $pt === 'vehicle' && in_array($pid, $vIds, true)) {
@@ -905,6 +1099,10 @@ final class Services
                 $vItem['balance'] = max(0.0, round($vr - $vp, 2));
             }
             unset($vItem);
+            $activeVList = array_values(array_filter(
+                $vList,
+                fn($vehicle) => (string)($vehicle['active'] ?? '1') !== '0'
+            ));
 
             $stats[$tid] = [
                 'transporter' => $t,
@@ -949,11 +1147,14 @@ final class Services
                 $purchaseBreakdowns = $ganaVehicleBreakdowns[(string)($gp['id'] ?? '')] ?? [];
                 foreach ($purchaseBreakdowns as $breakdown) {
                     if ((string)($breakdown['vehicle_id'] ?? '') === $id) {
-                        $hasGanaTrip = true;
                         $trips++;
                         $totalKg += (float)($breakdown['gross_kg'] ?? 0);
-                        $rentTotal += (float)($breakdown['transport_rent'] ?? 0);
+                        $breakdownRent = (float)($breakdown['transport_rent'] ?? 0);
+                        $rentTotal += $breakdownRent;
                         $paidTotal += (float)($breakdown['transport_rent_paid'] ?? 0);
+                        if ($breakdownRent > 0.009) {
+                            $hasGanaTrip = true;
+                        }
                     }
                 }
             }
