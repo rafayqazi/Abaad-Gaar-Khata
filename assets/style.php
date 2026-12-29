@@ -648,6 +648,27 @@ body.sidebar-collapsed .nav-item:hover { transform: none; }
   text-transform: uppercase; letter-spacing: 0.06em;
   white-space: nowrap;
 }
+.table-wrap .mill-ledger-table th, .table-wrap .mill-ledger-table td { padding: 9px 8px; }
+.table-wrap .mill-ledger-table th { font-size: 10px; letter-spacing: 0.03em; }
+.table-wrap .mill-ledger-table td { font-size: 12px; }
+.table-wrap .gana-purchase-table .gana-purchase-parent-row td:first-child,
+.table-wrap .gana-purchase-table .gana-purchase-child-row td:first-child { border-left: 3px solid #A7D5C2; }
+.gana-row-relation {
+  display: inline-flex; align-items: center; gap: 3px; margin-left: 7px;
+  padding: 2px 6px; border-radius: 999px; font-size: 9px;
+  font-weight: 800; letter-spacing: 0.04em; vertical-align: middle;
+}
+.gana-parent-relation { background: #E8F5EE; color: #0A4D2E; }
+.gana-child-relation { background: #F1F5F9; color: #526579; }
+.gana-purchase-focus-pop td { animation: gana-purchase-focus-pulse 2.8s ease-out forwards; }
+@keyframes gana-purchase-focus-pulse {
+  0%, 45%, 100% { background-color: #FFFFFF; }
+  15%, 60% { background-color: #FDE68A; }
+  30%, 75% { background-color: #FEF3C7; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .gana-purchase-focus-pop td { animation: none; background-color: #FEF3C7; }
+}
 .table-wrap tr:last-child td { border-bottom: 0; }
 .table-wrap tbody tr { transition: background 0.12s ease; }
 .table-wrap tbody tr:hover { background: #F5FAF7; }

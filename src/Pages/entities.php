@@ -473,8 +473,16 @@ function openSupplierPay(data) {
                 }
                 foreach ($gRows as $g) {
                     $gp = $gpMap[(string)($g['gana_purchase_id'] ?? '')] ?? [];
+                    $focusVehicleId = trim((string)($g['vehicle_id'] ?? ''));
+                    if ($focusVehicleId === '') {
+                        $focusVehicleId = (string)($gp['vehicle_id'] ?? '');
+                    }
+                    $ganaPurchaseHref = 'gana-purchase?' . http_build_query([
+                        'focus_purchase' => (string)($g['gana_purchase_id'] ?? ''),
+                        'focus_vehicle' => $focusVehicleId,
+                    ]);
                     echo '<tr><td><strong>' . h($gp['invoice_number'] ?? 'GAN') . '</strong></td><td>Gana Purchase</td><td>' . h($gp['purchase_date'] ?? '') . '</td><td>' . number_format((float)$g['net_kg'], 0) . ' kg</td><td>' . h(money($g['amount'])) . '</td><td>' . h(money($g['paid_amount'])) . '</td>';
-                    echo '<td class="no-print"><a href="gana-purchase" class="btn-icon" title="Edit / Delete in Gana Purchase">' . Layout::icon('edit', 14) . '</a></td></tr>';
+                    echo '<td class="no-print"><a href="' . h($ganaPurchaseHref) . '" class="btn-icon" title="Open this entry in Gana Purchase">' . Layout::icon('edit', 14) . '</a></td></tr>';
                 }
                 foreach ($payRows as $pay) {
                     $payJson = h(json_encode($pay, JSON_UNESCAPED_UNICODE));
@@ -520,7 +528,22 @@ function openSupplierPay(data) {
                 $vIds = array_map(fn($v) => (string)$v['id'], $tVehs);
                 $vMap = Services::indexBy($tVehs);
                 $vPur = array_filter($purchases, fn($p) => (string)($p['transporter_id'] ?? '') === $viewId || ((string)($p['transporter_id'] ?? '') === '' && in_array((string)($p['vehicle_id'] ?? ''), $vIds, true)));
-                $vGana = array_filter(CsvStore::read('gana_purchases'), fn($gp) => (string)($gp['transporter_id'] ?? '') === $viewId || ((string)($gp['transporter_id'] ?? '') === '' && in_array((string)($gp['vehicle_id'] ?? ''), $vIds, true)));
+                $ganaVehicleBreakdowns = Services::getGanaPurchaseVehicleBreakdowns();
+                $vGana = array_filter(
+                    CsvStore::read('gana_purchases'),
+                    function ($gp) use ($viewId, $vIds, $ganaVehicleBreakdowns): bool {
+                        $purchaseTransporterId = (string)($gp['transporter_id'] ?? '');
+                        if ($purchaseTransporterId !== '') {
+                            return $purchaseTransporterId === $viewId;
+                        }
+                        foreach ($ganaVehicleBreakdowns[(string)($gp['id'] ?? '')] ?? [] as $breakdown) {
+                            if (in_array((string)($breakdown['vehicle_id'] ?? ''), $vIds, true)) {
+                                return true;
+                            }
+                        }
+                        return false;
+                    }
+                );
                 $vPays = array_filter(CsvStore::read('payments'), fn($pay) => (($pay['party_type'] ?? '') === 'transporter' && (string)($pay['party_id'] ?? '') === $viewId) || (($pay['party_type'] ?? '') === 'vehicle' && in_array((string)($pay['party_id'] ?? ''), $vIds, true)));
                 $sups = Services::indexBy(CsvStore::read('suppliers'));
 
@@ -543,12 +566,22 @@ function openSupplierPay(data) {
                     echo '<td class="no-print"><form method="post" data-confirm="Delete this transport trip entry?" style="display:inline"><input type="hidden" name="csrf" value="' . h(csrfToken()) . '"><input type="hidden" name="action" value="delete_ledger_trip"><input type="hidden" name="ledger_id" value="' . h($viewId) . '"><input type="hidden" name="trip_type" value="wheat"><input type="hidden" name="trip_id" value="' . h($p['id']) . '"><button class="btn-icon danger" title="Delete Trip">' . Layout::icon('trash2', 14) . '</button></form></td></tr>';
                 }
                 foreach ($vGana as $gp) {
-                    $vehicle = $vMap[(string)($gp['vehicle_id'] ?? '')] ?? [];
-                    $vn = trim(($vehicle['name'] ?? '') . (($vehicle['registration_number'] ?? '') !== '' ? ' - ' . $vehicle['registration_number'] : ''));
-                    $vn = $vn !== '' ? $vn : '—';
-                    $gpPaid = (float)($gp['transport_rent_paid'] ?? 0);
-                    echo '<tr><td><strong>' . h($gp['invoice_number']) . '</strong></td><td>' . storeLabel('Gana Purchase', 'Cotton Purchase') . '</td><td>' . h($vn) . '</td><td>Composite</td><td>' . h($gp['purchase_date']) . '</td><td>' . number_format((float)$gp['total_gross_kg'], 0) . ' kg</td><td>' . h(money($gp['transport_rent'] ?? 0)) . ' / <strong>' . h(money($gpPaid)) . '</strong></td>';
-                    echo '<td class="no-print"><a href="gana-purchase" class="btn-icon" title="Edit / Delete in Gana Purchase">' . Layout::icon('edit', 14) . '</a></td></tr>';
+                    $purchaseVehicleRows = $ganaVehicleBreakdowns[(string)($gp['id'] ?? '')] ?? [];
+                    foreach ($purchaseVehicleRows as $breakdown) {
+                        $vehicle = $vMap[(string)($breakdown['vehicle_id'] ?? '')] ?? [];
+                        $vn = trim(($vehicle['name'] ?? '') . (($vehicle['registration_number'] ?? '') !== '' ? ' - ' . $vehicle['registration_number'] : ''));
+                        $vn = $vn !== '' ? $vn : '—';
+                        $gpPaid = (float)($breakdown['transport_rent_paid'] ?? 0);
+                        $paidByMillNote = !empty($breakdown['transport_paid_by_mill'])
+                            ? '<small style="display:block;color:#DC2626;font-weight:700">Paid by mill</small>'
+                            : '';
+                        $ganaPurchaseHref = 'gana-purchase?' . http_build_query([
+                            'focus_purchase' => (string)($gp['id'] ?? ''),
+                            'focus_vehicle' => (string)($breakdown['vehicle_id'] ?? ''),
+                        ]);
+                        echo '<tr><td><strong>' . h($gp['invoice_number']) . '</strong></td><td>' . storeLabel('Gana Purchase', 'Cotton Purchase') . '</td><td>' . h($vn) . '</td><td>Composite</td><td>' . h($gp['purchase_date']) . '</td><td>' . number_format((float)$breakdown['gross_kg'], 0) . ' kg</td><td>' . h(money($breakdown['transport_rent'] ?? 0)) . ' / <strong>' . h(money($gpPaid)) . '</strong>' . $paidByMillNote . '</td>';
+                        echo '<td class="no-print"><a href="' . h($ganaPurchaseHref) . '" class="btn-icon" title="Open this vehicle entry in Gana Purchase">' . Layout::icon('edit', 14) . '</a></td></tr>';
+                    }
                 }
                 foreach ($vPays as $pay) {
                     $payJson = h(json_encode($pay, JSON_UNESCAPED_UNICODE));

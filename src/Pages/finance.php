@@ -293,7 +293,7 @@ function openBankEdit(r){document.getElementById("bankModalTitle").textContent="
                             $received = max(0.0, (float)$entry['received_amount'] - $amount);
                             CsvStore::update('gana_mill_entries', $referenceId, [
                                 'received_amount' => (string)$received,
-                                'status' => $received > 0 ? 'Received' : 'Pending',
+                                'status' => Services::getMillReceiptStatus($received, (float)($entry['mill_amount'] ?? 0)),
                             ]);
                         }
                     } elseif ($referenceType === 'gana_sale') {
@@ -351,6 +351,16 @@ function openBankEdit(r){document.getElementById("bankModalTitle").textContent="
                 $date = trim((string)($_POST['date'] ?? date('Y-m-d')));
                 $amount = (float)($_POST['amount'] ?? 0);
                 if ($tx !== null) {
+                    if (($tx['reference_type'] ?? '') === 'gana_mill_entry') {
+                        $entry = CsvStore::find('gana_mill_entries', (string)($tx['reference_id'] ?? ''));
+                        if ($entry) {
+                            $newReceived = max(0.0, (float)($entry['received_amount'] ?? 0) - (float)($tx['amount'] ?? 0) + $amount);
+                            if ($newReceived > (float)($entry['mill_amount'] ?? 0) + 0.009) {
+                                setFlash('Receipt cannot exceed the mill bill of ' . money($entry['mill_amount'] ?? 0) . '.', 'error');
+                                redirect('cash-flow');
+                            }
+                        }
+                    }
                     Services::adjustSourceFromLinkedCash($tx, $amount, $date);
                 }
                 CsvStore::update('cash_transactions', $cashId, [
