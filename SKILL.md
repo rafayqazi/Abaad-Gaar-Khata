@@ -78,16 +78,16 @@ AbadgarPortal/
 - `Paid Amount > 0` records a `cash_transactions` (`type = 'out'`) row.
 
 ### Gana / Cotton Composite Purchase (`/gana-purchase`)
-- Supports multiple supplier rows in one composite invoice, linked to a `vehicle_id`.
-- **Transport Rent (Per Mann)**:
-  - User enters `transport_rent_per_mann` (Rs. per Mann).
-  - `Total Transport Rent = round((Total Net KG / 40) * transport_rent_per_mann, 2)`.
-  - Each supplier row's transport deduction = `(row Net KG / 40) * transport_rent_per_mann` (allocated proportionally so sum matches total).
-  - `Supplier Payable = max(0, Supplier Bill - Transport Share)`.
+- Supports multiple supplier rows in one composite invoice; each row can have its own `vehicle_id` (`+ Add Vehicle`), `transport_paid_by_mill` (`1`/`0`), `transport_rent_per_mann`, `transport_rent`, and `transport_rent_paid` under the invoice's `transporter_id`.
+- **Per-Row Transport Rent & Transport Paid By Mill**:
+  - Each row has a **Transport Paid By Mill** toggle button. When active on a row, that row's `transport_rent_per_mann`, `transport_rent`, and `transport_rent_paid` are forced to `0` and its transport inputs are disabled/greyed out; its saved transport cost stays in profit.
+  - Rows where **Transport Paid By Mill** is off calculate `row_transport_rent = round((row Net KG / 40) * row_transport_rent_per_mann, 2)` and allow entering `row_transport_rent_paid` (or **Pay Transport in Full**).
+  - The parent `gana_purchases` record stores the summed `transport_rent` and `transport_rent_paid` across all rows so Transporter Khata, `gana_mill_entries`, Receivable/Payable, and Cash Flow stay synchronized.
 - **Transport Rent Paid (Advance)**:
-  - `transport_rent_paid` records advance freight paid to the vehicle at purchase time.
+  - `transport_rent_paid` records advance freight paid to the vehicle at purchase time (when not paid by Mill).
   - Inserts a `payments` row (`party_type = 'vehicle'`, `reference_type = 'gana_purchase'`, `reference_id = gp_id`) AND a `cash_transactions` (`type = 'out'`, `category = 'Vehicle / Transport Advance'`) row.
-  - Editing or deleting the purchase cleans up and re-syncs `gana_purchase_suppliers`, `inventory_movements`, `cash_transactions`, and `payments`.
+  - Editing re-syncs `gana_purchase_suppliers`, `gana_mill_entries`, `inventory_movements`, `cash_transactions`, and `payments`.
+  - Deleting from `/gana-purchase` calls `Services::deleteGanaPurchaseCascade($id)`, which cascade-deletes all linked `gana_sale_allocations`, `gana_purchase_suppliers`, `gana_mill_entries` (and their `gana_mill_entry` `cash_transactions`), `inventory_movements`, `cash_transactions`, and `payments` across Supplier, Transporter, Mill, and Cash Flow accounts.
 
 ### POS Sales & Gana/Cotton Special Sale
 - **POS Sale (`/pos-flour`)**: Validates available stock per product (`Services::getProductStockKg`) before creating invoice; deducts stock (`movement_type = 'out'`).
@@ -121,7 +121,7 @@ AbadgarPortal/
      - **Transporters / Vehicles / Farmers / Suppliers / Customers / Bank Accounts**: Blocked if `abs(balance) > 0.01`. Allowed when `balance === 0`.
      - **Products**: Blocked if `abs(stock) > 0.01`. Allowed when `stock === 0`.
      - **Purchase / Sale Invoices**: Blocked if `remaining_amount > 0.01` or (for purchases) stock is already sold.
-     - **Gana / Cotton Purchases**: Blocked if `Sold Out` or remaining supplier/transport balance `> 0.01`.
+     - **Gana / Cotton Purchases**: Deleting from `/gana-purchase` uses `Services::deleteGanaPurchaseCascade($id)` to cascade-delete all linked entries across Supplier, Mill, Transporter, Inventory, Cash Flow, and Payments.
 3. **Security**: All `POST` forms require `verifyCsrf()`, all outputs use `h()`, passwords use `password_hash()`/`password_verify()`, and unauthorized routes redirect to `/login`.
 4. **UI/UX Rules**:
    - **No native browser `confirm()` or `alert()`**: Use `data-confirm="..."` on forms (handled by `#appConfirmModal`) and `showToast(msg, type)` for notifications.

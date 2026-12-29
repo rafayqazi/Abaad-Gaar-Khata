@@ -694,6 +694,50 @@ dialog.modal::backdrop { background: rgba(6, 48, 25, 0.5); backdrop-filter: blur
   border-color: var(--emerald); background: #fff;
   box-shadow: 0 0 0 3px rgba(5, 150, 105, 0.12);
 }
+.modal input:disabled, .modal select:disabled, .modal textarea:disabled,
+.panel input:disabled, .panel select:disabled, .panel textarea:disabled,
+input:disabled, select:disabled, textarea:disabled {
+  background: #E5E7EB !important;
+  color: #6B7280 !important;
+  border-color: #D1D5DB !important;
+  cursor: not-allowed !important;
+  opacity: 0.85;
+}
+.mill-transport-btn {
+  display: inline-flex; align-items: center; gap: 10px;
+  padding: 7px 12px 7px 14px; border-radius: 10px;
+  border: 1.5px solid var(--border); background: #FFFFFF; color: var(--text);
+  font-size: 12.5px; font-weight: 700; cursor: pointer;
+  transition: all 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+  user-select: none;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+}
+.mill-transport-btn:hover { border-color: #16A34A; background: #F0FDF4; }
+.mill-transport-btn:active { transform: scale(0.97); }
+.mill-transport-btn .mt-track {
+  position: relative; width: 38px; height: 22px; border-radius: 999px;
+  background: #D1D5DB; transition: background 0.22s ease; flex-shrink: 0;
+}
+.mill-transport-btn .mt-knob {
+  position: absolute; top: 2px; left: 2px; width: 18px; height: 18px;
+  border-radius: 50%; background: #FFFFFF;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.22);
+  display: flex; align-items: center; justify-content: center;
+  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.mill-transport-btn .mt-knob svg {
+  width: 11px; height: 11px; stroke: #16A34A; stroke-width: 3; fill: none;
+  stroke-linecap: round; stroke-linejoin: round;
+  opacity: 0; transform: scale(0.5);
+  transition: opacity 0.18s ease, transform 0.2s ease;
+}
+.mill-transport-btn.is-active {
+  background: #F0FDF4; border-color: #16A34A; color: #15803D;
+  box-shadow: 0 2px 8px rgba(22, 163, 74, 0.16);
+}
+.mill-transport-btn.is-active .mt-track { background: #16A34A; }
+.mill-transport-btn.is-active .mt-knob { transform: translateX(16px); }
+.mill-transport-btn.is-active .mt-knob svg { opacity: 1; transform: scale(1); }
 .form-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; }
 .form-grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 11px; }
 .form-actions { display: flex; justify-content: flex-end; gap: 9px; margin-top: 8px; }

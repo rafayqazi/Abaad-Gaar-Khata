@@ -70,13 +70,22 @@ function syncGanaMillEntries(array $purchase, array $supplierRows): void
         $millRate = (float)($row['mill_rate_per_mann'] ?? 0);
         $netKg = (float)($row['net_kg'] ?? 0);
         $supplierRate = (float)($row['rate_per_mann'] ?? 0);
-        $transportShare = $index === array_key_last($allocatedRows)
-            ? round($transportRent - $transportAllocated, 2)
-            : round($totalNet > 0 ? $transportRent * ($netKg / $totalNet) : 0.0, 2);
+        $rowByMill = (($row['transport_paid_by_mill'] ?? '0') === '1');
+        $transportShare = $rowByMill
+            ? 0.0
+            : ((isset($row['transport_rent']) && $row['transport_rent'] !== '')
+                ? round((float)$row['transport_rent'], 2)
+                : ($index === array_key_last($allocatedRows)
+                    ? round($transportRent - $transportAllocated, 2)
+                    : round($totalNet > 0 ? $transportRent * ($netKg / $totalNet) : 0.0, 2)));
         $transportAllocated += $transportShare;
-        $transportPaidShare = $index === array_key_last($allocatedRows)
-            ? round($transportRentPaid - $transportPaidAllocated, 2)
-            : round($totalNet > 0 ? $transportRentPaid * ($netKg / $totalNet) : 0.0, 2);
+        $transportPaidShare = $rowByMill
+            ? 0.0
+            : ((isset($row['transport_rent_paid']) && $row['transport_rent_paid'] !== '')
+                ? round((float)$row['transport_rent_paid'], 2)
+                : ($index === array_key_last($allocatedRows)
+                    ? round($transportRentPaid - $transportPaidAllocated, 2)
+                    : round($totalNet > 0 ? $transportRentPaid * ($netKg / $totalNet) : 0.0, 2)));
         $transportPaidAllocated += $transportPaidShare;
         $transportRemainingShare = max(0.0, round($transportShare - $transportPaidShare, 2));
         $purchaseAmount = round(($netKg / KG_PER_MANN) * $supplierRate, 2);
@@ -496,14 +505,22 @@ function openMillEdit(m){document.getElementById("millModalTitle").textContent="
                     $vRec = CsvStore::find('vehicles', $vehicleId);
                     $transporterId = (string)($vRec['transporter_id'] ?? '');
                 }
-                $transportRentPerMann = max(0.0, (float)($_POST['transport_rent_per_mann'] ?? 0));
-                $transportRentPaid = max(0.0, (float)($_POST['transport_rent_paid'] ?? 0));
+                $transportPaidByMill = !empty($_POST['transport_paid_by_mill']);
+                $transportRentPerMann = $transportPaidByMill ? 0.0 : max(0.0, (float)($_POST['transport_rent_per_mann'] ?? 0));
+                $transportRentPaid = $transportPaidByMill ? 0.0 : max(0.0, (float)($_POST['transport_rent_paid'] ?? 0));
                 $notes = trim((string)($_POST['notes'] ?? ''));
                 $supIds = $_POST['row_supplier_id'] ?? [];
                 $manns = $_POST['row_mann'] ?? [];
                 $rowKgs = $_POST['row_kg'] ?? [];
                 $rates = $_POST['row_rate'] ?? [];
                 $millRates = $_POST['row_mill_rate'] ?? [];
+                $rowVehIds = $_POST['row_vehicle_id'] ?? [];
+                $rowPendNames = $_POST['row_pending_vehicle_name'] ?? [];
+                $rowPendNums = $_POST['row_pending_vehicle_number'] ?? [];
+                $rowPendDescs = $_POST['row_pending_vehicle_description'] ?? [];
+                $rowPaidByMills = $_POST['row_transport_paid_by_mill'] ?? [];
+                $rowRentPerManns = $_POST['row_transport_rent_per_mann'] ?? [];
+                $rowRentPaids = $_POST['row_transport_rent_paid'] ?? [];
                 $oldSupplierRows = array_values(array_filter(
                     CsvStore::read('gana_purchase_suppliers'),
                     fn($row) => (string)($row['gana_purchase_id'] ?? '') === $id
@@ -513,15 +530,38 @@ function openMillEdit(m){document.getElementById("millModalTitle").textContent="
                 $ganaProdId = (string)($ganaProducts[0]['id'] ?? '3');
                 $rows = [];
                 $totGross = $totKatoti = $totNet = $totAmt = $totPaid = 0.0;
+                $totTransportRent = 0.0;
+                $totTransportPaid = 0.0;
+                $allPaidByMill = true;
                 foreach ($supIds as $i => $sid) {
                     $sid = trim((string)$sid);
                     $gkg = isset($rowKgs[$i]) ? max(0.0, (float)$rowKgs[$i]) : toKg((float)($manns[$i] ?? 0), 0.0);
                     if ($sid === '' || $gkg <= 0) continue;
+                    $rawRowVeh = trim((string)($rowVehIds[$i] ?? ''));
+                    $rowVehId = $rawRowVeh !== ''
+                        ? resolvePendingGanaVehicle([
+                            'vehicle_id' => $rawRowVeh,
+                            'pending_vehicle_name' => $rowPendNames[$i] ?? '',
+                            'pending_vehicle_number' => $rowPendNums[$i] ?? '',
+                            'pending_vehicle_description' => $rowPendDescs[$i] ?? '',
+                        ], $transporterId)
+                        : $vehicleId;
+                    if ($rowVehId === '') $rowVehId = $vehicleId;
+                    if ($vehicleId === '' && $rowVehId !== '') $vehicleId = $rowVehId;
                     $kkg = 0.0;
                     $nkg = max(0.0, $gkg - $kkg);
                     $rate = max(0.0, (float)($rates[$i] ?? 0));
                     $amt = round(($nkg / KG_PER_MANN) * $rate, 2);
                     $millRate = max(0.0, (float)($millRates[$i] ?? 0));
+                    $rowByMill = (($rowPaidByMills[$i] ?? '0') === '1');
+                    if (!$rowByMill) $allPaidByMill = false;
+                    $rowRentPerMann = max(0.0, (float)($rowRentPerManns[$i] ?? 0));
+                    $rowRent = round(($nkg / KG_PER_MANN) * $rowRentPerMann, 2);
+                    $rowRentPaid = $rowByMill ? 0.0 : max(0.0, (float)($rowRentPaids[$i] ?? 0));
+                    if (!$rowByMill && $rowRentPaid > $rowRent + 0.009) {
+                        setFlash('Row ' . ($i + 1) . ': Transport Rent Paid cannot exceed calculated rent of Rs. ' . number_format($rowRent, 2) . '.', 'error');
+                        redirect('gana-purchase');
+                    }
                     $pd = 0.0;
                     foreach ($oldSupplierRows as $oldRow) {
                         if ((string)($oldRow['supplier_id'] ?? '') === $sid) {
@@ -532,7 +572,7 @@ function openMillEdit(m){document.getElementById("millModalTitle").textContent="
                     $rows[] = [
                         'gana_purchase_id' => $id,
                         'supplier_id' => $sid,
-                        'vehicle_id' => $vehicleId,
+                        'vehicle_id' => $rowVehId,
                         'product_id' => $ganaProdId,
                         'gross_kg' => (string)$gkg,
                         'katoti_kg' => (string)$kkg,
@@ -542,6 +582,10 @@ function openMillEdit(m){document.getElementById("millModalTitle").textContent="
                         'amount' => (string)$amt,
                         'paid_amount' => (string)$pd,
                         'remaining_amount' => (string)max(0.0, $amt - $pd),
+                        'transport_paid_by_mill' => $rowByMill ? '1' : '0',
+                        'transport_rent_per_mann' => (string)$rowRentPerMann,
+                        'transport_rent' => (string)$rowRent,
+                        'transport_rent_paid' => (string)$rowRentPaid,
                         'status' => 'Active',
                     ];
                     $totGross += $gkg;
@@ -549,21 +593,24 @@ function openMillEdit(m){document.getElementById("millModalTitle").textContent="
                     $totNet += $nkg;
                     $totAmt += $amt;
                     $totPaid += $pd;
+                    if (!$rowByMill) {
+                        $totTransportRent += $rowRent;
+                        $totTransportPaid += $rowRentPaid;
+                    }
                 }
                 if (empty($rows)) {
                     setFlash('Add at least one valid supplier row.', 'error');
                     redirect('gana-purchase');
                 }
-                $transportRent = round(($totNet / KG_PER_MANN) * $transportRentPerMann, 2);
+                $transportPaidByMill = $allPaidByMill;
+                $transportRent = round($totTransportRent, 2);
+                $transportRentPaid = round($totTransportPaid, 2);
+                $transportRentPerMann = $totNet > 0 ? round($transportRent / ($totNet / KG_PER_MANN), 2) : 0.0;
                 foreach ($rows as &$row) {
                     $payable = (float)$row['amount'];
                     $row['remaining_amount'] = (string)max(0.0, round($payable - (float)$row['paid_amount'], 2));
                 }
                 unset($row);
-                if ($transportRentPaid > $transportRent + 0.009) {
-                    setFlash('Transport Rent Paid cannot exceed the calculated transport rent of Rs. ' . number_format($transportRent, 2) . '.', 'error');
-                    redirect('gana-purchase');
-                }
                 CsvStore::update('gana_purchases', $id, [
                     'mill_id' => $millId,
                     'transporter_id' => $transporterId,
@@ -573,6 +620,7 @@ function openMillEdit(m){document.getElementById("millModalTitle").textContent="
                     'total_katoti_kg' => (string)$totKatoti,
                     'total_net_kg' => (string)$totNet,
                     'total_amount' => (string)$totAmt,
+                    'transport_paid_by_mill' => $transportPaidByMill ? '1' : '0',
                     'transport_rent_per_mann' => (string)$transportRentPerMann,
                     'transport_rent' => (string)$transportRent,
                     'transport_rent_paid' => (string)$transportRentPaid,
@@ -693,14 +741,22 @@ function openMillEdit(m){document.getElementById("millModalTitle").textContent="
                 $vRec = CsvStore::find('vehicles', $vehicleId);
                 $transporterId = (string)($vRec['transporter_id'] ?? '');
             }
-            $transportRentPerMann = max(0.0, (float)($_POST['transport_rent_per_mann'] ?? 0));
-            $transportRentPaid = max(0.0, (float)($_POST['transport_rent_paid'] ?? 0));
+            $transportPaidByMill = !empty($_POST['transport_paid_by_mill']);
+            $transportRentPerMann = $transportPaidByMill ? 0.0 : max(0.0, (float)($_POST['transport_rent_per_mann'] ?? 0));
+            $transportRentPaid = $transportPaidByMill ? 0.0 : max(0.0, (float)($_POST['transport_rent_paid'] ?? 0));
             $notes = trim((string)($_POST['notes'] ?? ''));
             $supIds = $_POST['row_supplier_id'] ?? [];
             $manns = $_POST['row_mann'] ?? [];
             $rowKgs = $_POST['row_kg'] ?? [];
             $rates = $_POST['row_rate'] ?? [];
             $millRates = $_POST['row_mill_rate'] ?? [];
+            $rowVehIds = $_POST['row_vehicle_id'] ?? [];
+            $rowPendNames = $_POST['row_pending_vehicle_name'] ?? [];
+            $rowPendNums = $_POST['row_pending_vehicle_number'] ?? [];
+            $rowPendDescs = $_POST['row_pending_vehicle_description'] ?? [];
+            $rowPaidByMills = $_POST['row_transport_paid_by_mill'] ?? [];
+            $rowRentPerManns = $_POST['row_transport_rent_per_mann'] ?? [];
+            $rowRentPaids = $_POST['row_transport_rent_paid'] ?? [];
             $ganaProducts = array_values(array_filter(CsvStore::read('products'), fn($p) => ($p['category'] ?? '') === 'gana'));
             $ganaProdId = $ganaProducts[0]['id'] ?? '3';
 
@@ -710,20 +766,43 @@ function openMillEdit(m){document.getElementById("millModalTitle").textContent="
             $totNet = 0.0;
             $totAmt = 0.0;
             $totPaid = 0.0;
+            $totTransportRent = 0.0;
+            $totTransportPaid = 0.0;
+            $allPaidByMill = true;
 
             foreach ($supIds as $i => $sid) {
                 $sid = trim((string)$sid);
                 $gkg = isset($rowKgs[$i]) ? max(0.0, (float)$rowKgs[$i]) : toKg((float)($manns[$i] ?? 0), 0.0);
                 if ($sid === '' || $gkg <= 0) continue;
+                $rawRowVeh = trim((string)($rowVehIds[$i] ?? ''));
+                $rowVehId = $rawRowVeh !== ''
+                    ? resolvePendingGanaVehicle([
+                        'vehicle_id' => $rawRowVeh,
+                        'pending_vehicle_name' => $rowPendNames[$i] ?? '',
+                        'pending_vehicle_number' => $rowPendNums[$i] ?? '',
+                        'pending_vehicle_description' => $rowPendDescs[$i] ?? '',
+                    ], $transporterId)
+                    : $vehicleId;
+                if ($rowVehId === '') $rowVehId = $vehicleId;
+                if ($vehicleId === '' && $rowVehId !== '') $vehicleId = $rowVehId;
                 $kkg = 0.0;
                 $nkg = max(0.0, $gkg - $kkg);
                 $rate = max(0.0, (float)($rates[$i] ?? 0));
                 $amt = round(($nkg / KG_PER_MANN) * $rate, 2);
                 $millRate = max(0.0, (float)($millRates[$i] ?? 0));
+                $rowByMill = (($rowPaidByMills[$i] ?? '0') === '1');
+                if (!$rowByMill) $allPaidByMill = false;
+                $rowRentPerMann = max(0.0, (float)($rowRentPerManns[$i] ?? 0));
+                $rowRent = round(($nkg / KG_PER_MANN) * $rowRentPerMann, 2);
+                $rowRentPaid = $rowByMill ? 0.0 : max(0.0, (float)($rowRentPaids[$i] ?? 0));
+                if (!$rowByMill && $rowRentPaid > $rowRent + 0.009) {
+                    setFlash('Row ' . ($i + 1) . ': Transport Rent Paid cannot exceed calculated rent of Rs. ' . number_format($rowRent, 2) . '.', 'error');
+                    redirect('gana-purchase');
+                }
                 $pd = 0.0;
                 $rows[] = [
                     'supplier_id' => $sid,
-                    'vehicle_id' => $vehicleId,
+                    'vehicle_id' => $rowVehId,
                     'product_id' => (string)$ganaProdId,
                     'gross_kg' => (string)$gkg,
                     'katoti_kg' => (string)$kkg,
@@ -733,6 +812,10 @@ function openMillEdit(m){document.getElementById("millModalTitle").textContent="
                     'amount' => (string)$amt,
                     'paid_amount' => (string)$pd,
                     'remaining_amount' => (string)max(0.0, $amt - $pd),
+                    'transport_paid_by_mill' => $rowByMill ? '1' : '0',
+                    'transport_rent_per_mann' => (string)$rowRentPerMann,
+                    'transport_rent' => (string)$rowRent,
+                    'transport_rent_paid' => (string)$rowRentPaid,
                     'status' => 'Active',
                 ];
                 $totGross += $gkg;
@@ -740,17 +823,20 @@ function openMillEdit(m){document.getElementById("millModalTitle").textContent="
                 $totNet += $nkg;
                 $totAmt += $amt;
                 $totPaid += $pd;
+                if (!$rowByMill) {
+                    $totTransportRent += $rowRent;
+                    $totTransportPaid += $rowRentPaid;
+                }
             }
 
             if (empty($rows)) {
                 setFlash('Add at least one valid supplier row.', 'error');
                 redirect('gana-purchase');
             }
-            $transportRent = round(($totNet / KG_PER_MANN) * $transportRentPerMann, 2);
-            if ($transportRentPaid > $transportRent + 0.009) {
-                setFlash('Transport Rent Paid cannot exceed the calculated transport rent of Rs. ' . number_format($transportRent, 2) . '.', 'error');
-                redirect('gana-purchase');
-            }
+            $transportPaidByMill = $allPaidByMill;
+            $transportRent = round($totTransportRent, 2);
+            $transportRentPaid = round($totTransportPaid, 2);
+            $transportRentPerMann = $totNet > 0 ? round($transportRent / ($totNet / KG_PER_MANN), 2) : 0.0;
             $existing = CsvStore::read('gana_purchases');
             $invNum = 'GAN-PUR-' . str_pad((string)CsvStore::nextId($existing), 6, '0', STR_PAD_LEFT);
             $gp = CsvStore::insert('gana_purchases', [
@@ -763,6 +849,7 @@ function openMillEdit(m){document.getElementById("millModalTitle").textContent="
                 'total_katoti_kg' => (string)$totKatoti,
                 'total_net_kg' => (string)$totNet,
                 'total_amount' => (string)$totAmt,
+                'transport_paid_by_mill' => $transportPaidByMill ? '1' : '0',
                 'transport_rent_per_mann' => (string)$transportRentPerMann,
                 'transport_rent' => (string)$transportRent,
                 'transport_rent_paid' => (string)$transportRentPaid,
@@ -937,12 +1024,28 @@ function openMillEdit(m){document.getElementById("millModalTitle").textContent="
         } else {
             echo '<div class="table-wrap"><table><thead><tr><th>Invoice</th><th>Date</th><th>Mill</th><th>Transporter</th><th>Vehicle</th><th>Vehicle No.</th><th>Net Quantity</th><th>Total Bill</th><th>Status</th><th>Action</th></tr></thead><tbody>';
             foreach (array_reverse($list) as $r) {
-                $vehRow = $vehicles[(string)($r['vehicle_id'] ?? '')] ?? null;
+                $purchaseSupplierRows = array_values(array_filter(
+                    $allGanaSupplierRows,
+                    fn($row) => (string)($row['gana_purchase_id'] ?? '') === (string)$r['id']
+                ));
+                $vehIdsForRow = array_values(array_unique(array_filter(array_merge(
+                    [(string)($r['vehicle_id'] ?? '')],
+                    array_map(fn($row) => (string)($row['vehicle_id'] ?? ''), $purchaseSupplierRows)
+                ))));
+                $vehNames = [];
+                $vehNos = [];
+                foreach ($vehIdsForRow as $vid) {
+                    if (isset($vehicles[$vid])) {
+                        if (!empty($vehicles[$vid]['name'])) $vehNames[] = $vehicles[$vid]['name'];
+                        if (!empty($vehicles[$vid]['registration_number'])) $vehNos[] = $vehicles[$vid]['registration_number'];
+                    }
+                }
+                $vehRow = $vehicles[(string)($r['vehicle_id'] ?? '')] ?? ($vehIdsForRow ? ($vehicles[$vehIdsForRow[0]] ?? null) : null);
                 $trId = (string)($r['transporter_id'] ?? ($vehRow['transporter_id'] ?? ''));
                 $trName = $transporters[$trId]['name'] ?? '';
                 $millName = $mills[(string)($r['mill_id'] ?? '')]['name'] ?? '—';
-                $vehName = $vehRow['name'] ?? '—';
-                $vehNo = $vehRow['registration_number'] ?? '';
+                $vehName = !empty($vehNames) ? implode(', ', array_unique($vehNames)) : '—';
+                $vehNo = !empty($vehNos) ? implode(', ', array_unique($vehNos)) : '';
                 $soldOut = ($r['status'] ?? '') === 'Sold Out';
                 $purchaseMillTotal = array_sum(array_map(
                     fn($e) => (string)($e['gana_purchase_id'] ?? '') === (string)$r['id'] ? (float)($e['mill_amount'] ?? 0) : 0.0,
@@ -951,10 +1054,6 @@ function openMillEdit(m){document.getElementById("millModalTitle").textContent="
                 echo '<tr data-search-item><td><strong>' . h($r['invoice_number']) . '</strong></td><td>' . h($r['purchase_date']) . '</td><td>' . h($millName) . '</td><td>' . h($trName ?: '—') . '</td><td>' . h($vehName) . '</td><td>' . h($vehNo ?: '—') . '</td><td>' . h(formatMannKg((float)$r['total_net_kg'])) . '</td><td>' . h(money($purchaseMillTotal > 0 ? $purchaseMillTotal : $r['total_amount'])) . '</td><td><span class="badge ' . ($soldOut ? 'gray' : 'green') . '">' . h($r['status'] ?: 'Active') . '</span></td>';
                 echo '<td>';
                 if (!$soldOut) {
-                    $purchaseSupplierRows = array_values(array_filter(
-                        $allGanaSupplierRows,
-                        fn($row) => (string)($row['gana_purchase_id'] ?? '') === (string)$r['id']
-                    ));
                     $editJson = h(json_encode(['purchase' => $r, 'rows' => $purchaseSupplierRows], JSON_UNESCAPED_UNICODE));
                     echo '<button type="button" class="btn-icon" title="Edit" onclick=\'openGanaPurEdit(' . $editJson . ')\'>' . Layout::icon('edit', 14) . '</button>';
                 } else {
@@ -975,10 +1074,10 @@ function openMillEdit(m){document.getElementById("millModalTitle").textContent="
         echo '<form method="post"><input type="hidden" name="csrf" value="' . h(csrfToken()) . '"><input type="hidden" name="action" value="create">';
         echo '<div class="form-grid"><label><span>Date <b style="color:#DC2626">*</b></span><input type="date" name="purchase_date" value="' . h(date('Y-m-d')) . '" required></label><label><span>Mill (Destination) <b style="color:#DC2626">*</b></span><select name="mill_id" required><option value="">Select Mill</option>';
         foreach ($mills as $ml) echo '<option value="' . h($ml['id']) . '">' . h($ml['name']) . '</option>';
-        echo '</select></label></div><div class="form-grid"><label><span>Transporter <b style="color:#DC2626">*</b></span><select name="transporter_id" id="gpCreateTransporter" required onchange="clearGanaVehicle(\'gpCreateVehicle\', \'gpCreateVehicleText\')"><option value="">Select Transporter</option>';
+        echo '</select></label></div><label><span>Transporter <b style="color:#DC2626">*</b></span><select name="transporter_id" id="gpCreateTransporter" required><option value="">Select Transporter</option>';
         foreach ($transporters as $t) echo '<option value="' . h($t['id']) . '">' . h($t['name']) . '</option>';
-        echo '</select></label><label>Vehicle<input type="hidden" name="vehicle_id" id="gpCreateVehicle" value=""><input type="hidden" name="pending_vehicle_name" id="gpPendingVehicleName" value=""><input type="hidden" name="pending_vehicle_number" id="gpPendingVehicleNumber" value=""><input type="hidden" name="pending_vehicle_description" id="gpPendingVehicleDescription" value=""><button type="button" id="gpCreateVehicleButton" class="btn-muted" style="width:100%;justify-content:center" onclick="openAddGanaVehicle(\'gpCreateTransporter\', \'gpCreateVehicle\', \'gpCreateVehicleText\', \'gpCreateVehicleButton\')">+ Add Vehicle</button><span id="gpCreateVehicleText" style="display:block;color:var(--muted);font-size:12px;margin-top:5px">No vehicle selected</span></label></div><div class="form-grid"><label>Transport Rent (Per Mann)<input type="number" step="0.01" min="0" name="transport_rent_per_mann" id="ganaCreateTransport" value="0" oninput="updateGanaSummaries(\'ganaSupRows\')"></label><label><span id="ganaCreateTransportPaidLabel">Transport Rent Paid (Rs.) — Total: Rs. 0</span><input type="number" step="0.01" min="0" name="transport_rent_paid" id="ganaCreateTransportPaid" value="0" disabled oninput="updateGanaSummaries(\'ganaSupRows\')"><small style="display:flex;align-items:center;gap:6px;margin-top:4px;font-weight:600;cursor:pointer"><input type="checkbox" id="ganaCreateTransportFull" onchange="updateGanaSummaries(\'ganaSupRows\')" style="width:auto;margin:0"> Pay Transport in Full</small><small id="ganaCreateTransportWarning" style="display:block;color:#b91c1c;margin-top:2px"></small></label></div>';
-        echo '<div style="display:flex;justify-content:space-between;align-items:center"><strong>Supplier Rows</strong></div>';
+        echo '</select></label>';
+        echo '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><strong>Supplier Rows</strong><button type="button" class="btn-muted" style="padding:6px 12px;font-size:12.5px" onclick="addGanaSupRow()">+ Add Row</button></div>';
         echo '<div id="ganaSupRows" style="display:grid;gap:8px"></div>';
         echo '<div id="ganaCreateGrandSummary" style="background:#F8FAFC;border:1px solid var(--border);border-radius:10px;padding:10px;font-size:12.5px"></div>';
         echo '<label>Notes<input type="text" name="notes"></label>';
@@ -987,10 +1086,10 @@ function openMillEdit(m){document.getElementById("millModalTitle").textContent="
         echo '<form method="post"><input type="hidden" name="csrf" value="' . h(csrfToken()) . '"><input type="hidden" name="action" value="update"><input type="hidden" name="id" id="gpe_id">';
         echo '<div class="form-grid"><label><span>Date <b style="color:#DC2626">*</b></span><input type="date" name="purchase_date" id="gpe_purchase_date" required></label><label><span>Mill (Destination) <b style="color:#DC2626">*</b></span><select name="mill_id" id="gpe_mill_id" required><option value="">Select Mill</option>';
         foreach ($mills as $ml) echo '<option value="' . h($ml['id']) . '">' . h($ml['name']) . '</option>';
-        echo '</select></label></div><div class="form-grid"><label><span>Transporter <b style="color:#DC2626">*</b></span><select name="transporter_id" id="gpe_transporter_id" required onchange="clearGanaVehicle(\'gpe_vehicle_id\', \'gpe_vehicle_text\')"><option value="">Select Transporter</option>';
+        echo '</select></label></div><label><span>Transporter <b style="color:#DC2626">*</b></span><select name="transporter_id" id="gpe_transporter_id" required><option value="">Select Transporter</option>';
         foreach ($transporters as $t) echo '<option value="' . h($t['id']) . '">' . h($t['name']) . '</option>';
-        echo '</select></label><label>Vehicle<input type="hidden" name="vehicle_id" id="gpe_vehicle_id" value=""><input type="hidden" name="pending_vehicle_name" id="gpePendingVehicleName" value=""><input type="hidden" name="pending_vehicle_number" id="gpePendingVehicleNumber" value=""><input type="hidden" name="pending_vehicle_description" id="gpePendingVehicleDescription" value=""><button type="button" id="gpeVehicleButton" class="btn-muted" style="width:100%;justify-content:center" onclick="openAddGanaVehicle(\'gpe_transporter_id\', \'gpe_vehicle_id\', \'gpe_vehicle_text\', \'gpeVehicleButton\')">+ Add Vehicle</button><span id="gpe_vehicle_text" style="display:block;color:var(--muted);font-size:12px;margin-top:5px">No vehicle selected</span></label></div><div class="form-grid"><label>Transport Rent (Per Mann)<input type="number" step="0.01" min="0" name="transport_rent_per_mann" id="gpe_transport_rent" value="0" oninput="updateGanaSummaries(\'ganaEditSupRows\')"></label><label><span id="ganaEditTransportPaidLabel">Transport Rent Paid (Rs.) — Total: Rs. 0</span><input type="number" step="0.01" min="0" name="transport_rent_paid" id="gpe_transport_rent_paid" value="0" disabled oninput="updateGanaSummaries(\'ganaEditSupRows\')"><small style="display:flex;align-items:center;gap:6px;margin-top:4px;font-weight:600;cursor:pointer"><input type="checkbox" id="ganaEditTransportFull" onchange="updateGanaSummaries(\'ganaEditSupRows\')" style="width:auto;margin:0"> Pay Transport in Full</small><small id="ganaEditTransportWarning" style="display:block;color:#b91c1c;margin-top:2px"></small></label></div>';
-        echo '<div style="display:flex;justify-content:space-between;align-items:center"><strong>Supplier Rows</strong></div>';
+        echo '</select></label>';
+        echo '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><strong>Supplier Rows</strong><button type="button" class="btn-muted" style="padding:6px 12px;font-size:12.5px" onclick="addGanaEditSupRow()">+ Add Row</button></div>';
         echo '<div id="ganaEditSupRows" style="display:grid;gap:8px"></div>';
         echo '<div id="ganaEditGrandSummary" style="background:#F8FAFC;border:1px solid var(--border);border-radius:10px;padding:10px;font-size:12.5px"></div>';
         echo '<label>Notes<input type="text" name="notes" id="gpe_notes"></label>';
@@ -1004,6 +1103,7 @@ function openMillEdit(m){document.getElementById("millModalTitle").textContent="
         echo '<div class="form-actions"><button type="button" class="btn-muted" onclick="closeModal(this)">Cancel</button><button type="submit" class="btn-primary">Save &amp; Select Supplier</button></div></form></dialog>';
         echo '<dialog class="modal" id="quickVehicleModal"><div class="modal-head"><h2>Add Vehicle</h2><button type="button" class="btn-icon" onclick="closeModal(this)">' . Layout::icon('x', 16) . '</button></div>';
         echo '<form method="post" id="quickVehicleForm"><input type="hidden" name="csrf" value="' . h(csrfToken()) . '"><input type="hidden" name="transporter_id" id="quickVehicleTransporter">';
+        echo '<div id="quickVehicleExisting" style="display:none;margin-bottom:4px"></div>';
         echo '<label>Vehicle Name<input type="text" name="name" id="quickVehicleName" required></label><label>Vehicle Number<input type="text" name="registration_number" required></label><label>Notes<input type="text" name="description"></label>';
         echo '<div id="quickVehicleError" style="display:none;color:#b91c1c;font-size:13px"></div><div class="form-actions"><button type="button" class="btn-muted" onclick="closeModal(this)">Cancel</button><button type="submit" class="btn-primary">Save &amp; Select Vehicle</button></div></form></dialog>';
         echo '<script>
@@ -1027,6 +1127,7 @@ function openQuickSupplierModal(ownerId) {
 var quickVehicleHiddenId = "";
 var quickVehicleTextId = "";
 var quickVehicleButtonId = "";
+var quickVehicleTargetRow = null;
 function clearGanaVehicle(hiddenId, textId) {
   var hidden = document.getElementById(hiddenId);
   var text = document.getElementById(textId);
@@ -1038,9 +1139,68 @@ function clearGanaVehicle(hiddenId, textId) {
     if (pending) pending.value = "";
   });
 }
+function renderQuickExistingVehicles(transporterId) {
+  var box = document.getElementById("quickVehicleExisting");
+  if (!box) return;
+  var matches = Object.keys(ganaVehicles || {}).map(function(id){ return ganaVehicles[id]; }).filter(function(v){
+    return String(v.transporter_id || "") === String(transporterId || "");
+  });
+  if (!matches.length) {
+    box.style.display = "none";
+    box.innerHTML = "";
+    return;
+  }
+  box.style.display = "block";
+  box.innerHTML = "<div style=\"font-size:12px;font-weight:700;color:var(--muted);margin-bottom:6px\">Select Existing Vehicle (or add new below):</div><div style=\"display:flex;flex-wrap:wrap;gap:6px\"></div>";
+  var wrap = box.lastChild;
+  matches.forEach(function(v) {
+    var b = document.createElement("button");
+    b.type = "button";
+    b.className = "btn-muted";
+    b.style.cssText = "padding:5px 10px;font-size:12px";
+    b.textContent = (v.name || "Vehicle") + (v.registration_number ? " — " + v.registration_number : "");
+    b.onclick = function() {
+      applySelectedVehicle(String(v.id), b.textContent, "", "", "");
+      closeModal(document.querySelector("#quickVehicleModal .modal-head button"));
+      showToast("Vehicle selected.", "success");
+    };
+    wrap.appendChild(b);
+  });
+}
+function applySelectedVehicle(vehicleId, label, name, number, description) {
+  if (quickVehicleTargetRow) {
+    var row = quickVehicleTargetRow;
+    row.querySelector(\'input[name="row_vehicle_id[]"]\').value = vehicleId;
+    row.querySelector(\'input[name="row_pending_vehicle_name[]"]\').value = name;
+    row.querySelector(\'input[name="row_pending_vehicle_number[]"]\').value = number;
+    row.querySelector(\'input[name="row_pending_vehicle_description[]"]\').value = description;
+    var rBtn = row.querySelector(".row-veh-btn");
+    if (rBtn) {
+      rBtn.textContent = label || "+ Add Vehicle";
+      rBtn.title = label || "Add / Select Vehicle";
+    }
+    return;
+  }
+  var hidden = document.getElementById(quickVehicleHiddenId);
+  var text = document.getElementById(quickVehicleTextId);
+  var button = document.getElementById(quickVehicleButtonId);
+  if (hidden) hidden.value = vehicleId;
+  if (text) text.textContent = label || "No vehicle selected";
+  if (button) button.textContent = vehicleId ? "Change Vehicle" : "+ Add Vehicle";
+  var prefix = quickVehicleHiddenId === "gpCreateVehicle" ? "gpPendingVehicle" : "gpePendingVehicle";
+  document.getElementById(prefix + "Name").value = name;
+  document.getElementById(prefix + "Number").value = number;
+  document.getElementById(prefix + "Description").value = description;
+}
 function openAddGanaVehicle(transporterSelectId, vehicleHiddenId, vehicleTextId, vehicleButtonId) {
-  var transporterId = document.getElementById(transporterSelectId).value;
-  if (!transporterId) return;
+  var transporterSel = document.getElementById(transporterSelectId);
+  var transporterId = transporterSel ? transporterSel.value : "";
+  if (!transporterId) {
+    showToast("Please select a Transporter first.", "error");
+    if (transporterSel) transporterSel.focus();
+    return;
+  }
+  quickVehicleTargetRow = null;
   quickVehicleHiddenId = vehicleHiddenId;
   quickVehicleTextId = vehicleTextId;
   quickVehicleButtonId = vehicleButtonId;
@@ -1048,6 +1208,27 @@ function openAddGanaVehicle(transporterSelectId, vehicleHiddenId, vehicleTextId,
   document.querySelector("#quickVehicleForm input[name=csrf]").value = ' . json_encode(csrfToken()) . ';
   document.getElementById("quickVehicleTransporter").value = transporterId;
   document.getElementById("quickVehicleError").style.display = "none";
+  renderQuickExistingVehicles(transporterId);
+  openModal("quickVehicleModal");
+  setTimeout(function(){ document.getElementById("quickVehicleName").focus(); }, 50);
+}
+function openAddRowGanaVehicle(btn, transporterSelectId) {
+  var transporterSel = document.getElementById(transporterSelectId);
+  var transporterId = transporterSel ? transporterSel.value : "";
+  if (!transporterId) {
+    showToast("Please select a Transporter first.", "error");
+    if (transporterSel) transporterSel.focus();
+    return;
+  }
+  quickVehicleTargetRow = btn.closest(".gana-sup-row");
+  quickVehicleHiddenId = "";
+  quickVehicleTextId = "";
+  quickVehicleButtonId = "";
+  document.getElementById("quickVehicleForm").reset();
+  document.querySelector("#quickVehicleForm input[name=csrf]").value = ' . json_encode(csrfToken()) . ';
+  document.getElementById("quickVehicleTransporter").value = transporterId;
+  document.getElementById("quickVehicleError").style.display = "none";
+  renderQuickExistingVehicles(transporterId);
   openModal("quickVehicleModal");
   setTimeout(function(){ document.getElementById("quickVehicleName").focus(); }, 50);
 }
@@ -1063,19 +1244,10 @@ document.getElementById("quickVehicleForm").addEventListener("submit", function(
     error.style.display = "block";
     return;
   }
-  var hidden = document.getElementById(quickVehicleHiddenId);
-  var text = document.getElementById(quickVehicleTextId);
-  var button = document.getElementById(quickVehicleButtonId);
-  if (hidden) hidden.value = "__new_vehicle__";
-  if (text) text.textContent = name + " — " + number;
-  if (button) button.textContent = "Change Vehicle";
-  var prefix = quickVehicleHiddenId === "gpCreateVehicle" ? "gpPendingVehicle" : "gpePendingVehicle";
-  document.getElementById(prefix + "Name").value = name;
-  document.getElementById(prefix + "Number").value = number;
-  document.getElementById(prefix + "Description").value = description;
+  applySelectedVehicle("__new_vehicle__", name + " — " + number, name, number, description);
   error.style.display = "none";
   closeModal(document.querySelector("#quickVehicleModal .modal-head button"));
-  showToast("Vehicle details set for this purchase.", "success");
+  showToast("Vehicle details set for this row.", "success");
 });
 document.getElementById("quickSupplierForm").addEventListener("submit", function(e) {
   e.preventDefault();
@@ -1108,16 +1280,33 @@ document.getElementById("quickSupplierForm").addEventListener("submit", function
       error.style.display = "block";
     });
 });
+function buildGanaSupRowHtml(containerId, transporterSelectId, rowVehLabel) {
+  var isEdit = containerId === "ganaEditSupRows";
+  var mannFn = isEdit ? "syncGanaEditMann" : "syncGanaMann";
+  var kgFn = isEdit ? "syncGanaEditKg" : "syncGanaKg";
+  return `<div style="display:grid;grid-template-columns:1.4fr 1.2fr 0.7fr 0.7fr 0.9fr 0.9fr auto;gap:8px;align-items:end">` +
+    `<label><span>Supplier <b style="color:#DC2626">*</b></span><select name="row_supplier_id[]" required>` + ganaSupOpts + `</select></label>` +
+    `<label><span>Vehicle</span><input type="hidden" name="row_vehicle_id[]" value=""><input type="hidden" name="row_pending_vehicle_name[]" value=""><input type="hidden" name="row_pending_vehicle_number[]" value=""><input type="hidden" name="row_pending_vehicle_description[]" value=""><button type="button" class="btn-muted row-veh-btn" style="width:100%;justify-content:center;padding:8px 10px;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" onclick=\'openAddRowGanaVehicle(this, "` + transporterSelectId + `")\'>` + rowVehLabel + `</button></label>` +
+    `<label><span>Mann <b style="color:#DC2626">*</b></span><input type="number" step="0.01" min="0.01" name="row_mann[]" value="0" required oninput=\'` + mannFn + `(this);updateGanaSummaries("` + containerId + `")\'></label>` +
+    `<label><span>KG <b style="color:#DC2626">*</b></span><input type="number" step="0.01" min="0.1" name="row_kg[]" value="0" required oninput=\'` + kgFn + `(this);updateGanaSummaries("` + containerId + `")\'></label>` +
+    `<label><span>Rate/Mann <b style="color:#DC2626">*</b></span><input type="number" step="0.01" min="0.01" name="row_rate[]" value="0" required oninput=\'updateGanaSummaries("` + containerId + `")\'></label>` +
+    `<label><span>Rate/Mann (Mill) <b style="color:#DC2626">*</b></span><input type="number" step="0.01" min="0.01" name="row_mill_rate[]" value="0" required oninput=\'updateGanaSummaries("` + containerId + `")\'></label>` +
+    `<button type="button" class="btn-icon danger" onclick=\'this.closest(".gana-sup-row").remove();updateGanaSummaries("` + containerId + `")\'>×</button>` +
+    `</div>` +
+    `<div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:8px;padding-top:8px;border-top:1px dashed var(--border)">` +
+    `<label style="width:125px;flex:0 0 auto"><span style="font-size:11.5px">Rent / Mann</span><input type="hidden" name="row_transport_rent_per_mann[]" value="0"><input type="number" step="0.01" min="0" class="row-rent-pm" value="0" style="padding:6px 10px;font-size:13px" oninput=\'updateGanaSummaries("` + containerId + `")\'></label>` +
+    `<label style="width:175px;flex:0 0 auto"><span class="row-paid-label" style="font-size:11.5px">Rent Paid — Total: Rs. 0</span><input type="hidden" name="row_transport_rent_paid[]" value="0"><input type="number" step="0.01" min="0" class="row-rent-paid" value="0" disabled style="padding:6px 10px;font-size:13px" oninput=\'updateGanaSummaries("` + containerId + `")\'></label>` +
+    `<small class="row-full-wrap" style="display:inline-flex;align-items:center;gap:6px;padding-top:16px;font-size:12px;font-weight:600;cursor:pointer;white-space:nowrap"><input type="checkbox" class="row-rent-full" onchange=\'updateGanaSummaries("` + containerId + `")\' style="width:auto;margin:0"> Pay in Full</small>` +
+    `<small class="row-rent-warn" style="color:#b91c1c;font-size:11.5px;padding-top:16px"></small>` +
+    `<div style="margin-left:auto;padding-top:10px"><input type="hidden" name="row_transport_paid_by_mill[]" value="0"><button type="button" class="mill-transport-btn row-by-mill-btn" aria-pressed="false" onclick=\'toggleRowTransportByMill(this, "` + containerId + `")\'><span>Transport Paid By Mill</span><span class="mt-track"><span class="mt-knob"><svg viewBox="0 0 16 16"><polyline points="3.5 8.5 6.5 11.5 12.5 4.5"></polyline></svg></span></span></button></div>` +
+    `</div>` +
+    `<div class="gana-row-summary" style="color:var(--muted);font-size:12px;margin-top:6px"></div>`;
+}
 function addGanaSupRow() {
   var d = document.createElement("div");
-  d.style.cssText = "display:grid;grid-template-columns:1.6fr 0.8fr 0.8fr 1fr 1fr auto;gap:8px;align-items:end;background:var(--muted-surface);padding:8px;border-radius:10px";
-  d.innerHTML = `<label><span>Supplier <b style="color:#DC2626">*</b></span><select name="row_supplier_id[]" required>` + ganaSupOpts + `</select></label>` +
-    `<label><span>Mann <b style="color:#DC2626">*</b></span><input type="number" step="0.01" min="0.01" name="row_mann[]" value="0" required oninput=\'syncGanaMann(this);updateGanaSummaries("ganaSupRows")\'></label>` +
-    `<label><span>KG <b style="color:#DC2626">*</b></span><input type="number" step="0.01" min="0.1" name="row_kg[]" value="0" required oninput=\'syncGanaKg(this);updateGanaSummaries("ganaSupRows")\'></label>` +
-    `<label><span>Rate/Mann <b style="color:#DC2626">*</b></span><input type="number" step="0.01" min="0.01" name="row_rate[]" value="0" required oninput=\'updateGanaSummaries("ganaSupRows")\'></label>` +
-    `<label><span>Rate/Mann (Mill) <b style="color:#DC2626">*</b></span><input type="number" step="0.01" min="0.01" name="row_mill_rate[]" value="0" required oninput=\'updateGanaSummaries("ganaSupRows")\'></label>` +
-    `<button type="button" class="btn-icon danger" onclick=\'this.parentElement.remove();updateGanaSummaries("ganaSupRows")\'>×</button>` +
-    `<div class="gana-row-summary" style="grid-column:1/-1;color:var(--muted);font-size:12px"></div>`;
+  d.className = "gana-sup-row";
+  d.style.cssText = "background:var(--muted-surface);padding:10px;border-radius:10px;border:1px solid var(--border)";
+  d.innerHTML = buildGanaSupRowHtml("ganaSupRows", "gpCreateTransporter", "+ Add Vehicle");
   document.getElementById("ganaSupRows").appendChild(d);
   updateGanaSummaries("ganaSupRows");
 }
@@ -1131,86 +1320,129 @@ function syncGanaKg(inp) {
   var kg = parseFloat(inp.value) || 0;
   row.querySelector(\'input[name="row_mann[]"]\').value = +(kg / 40).toFixed(2);
 }
+function toggleRowTransportByMill(btn, containerId) {
+  var row = btn.closest(".gana-sup-row");
+  if (!row) return;
+  var hid = row.querySelector(\'input[name="row_transport_paid_by_mill[]"]\');
+  if (!hid) return;
+  hid.value = hid.value === "1" ? "0" : "1";
+  updateGanaSummaries(containerId);
+}
 function updateGanaSummaries(containerId) {
   var container = document.getElementById(containerId);
   if (!container) return;
   var rows = Array.prototype.slice.call(container.children);
   var isEdit = containerId === "ganaEditSupRows";
-  var transportInput = document.getElementById(isEdit ? "gpe_transport_rent" : "ganaCreateTransport");
-  var transportPaidInput = document.getElementById(isEdit ? "gpe_transport_rent_paid" : "ganaCreateTransportPaid");
-  var rentPerMann = parseFloat(transportInput ? transportInput.value : 0) || 0;
-  var transportPaid = parseFloat(transportPaidInput ? transportPaidInput.value : 0) || 0;
-  var totalNet = 0;
-  rows.forEach(function(row) {
-    var kgInput = row.querySelector(\'input[name="row_kg[]"]\');
-    var gross = parseFloat(kgInput ? kgInput.value : 0) || 0;
-    totalNet += Math.max(0, gross);
-  });
-  var transport = (totalNet / 40) * rentPerMann;
-  var transportFullChk = document.getElementById(isEdit ? "ganaEditTransportFull" : "ganaCreateTransportFull");
-  if (transportFullChk && transportFullChk.checked && transportPaidInput) {
-    transportPaidInput.value = transport > 0 ? transport.toFixed(2) : "0";
-  }
-  if (transportPaidInput) {
-    transportPaidInput.disabled = !(rentPerMann > 0);
-    if (rentPerMann <= 0) transportPaidInput.value = "0";
-    transportPaidInput.max = transport.toFixed(2);
-    var transportPaidLabel = document.getElementById(isEdit ? "ganaEditTransportPaidLabel" : "ganaCreateTransportPaidLabel");
-    var transportWarning = document.getElementById(isEdit ? "ganaEditTransportWarning" : "ganaCreateTransportWarning");
-    if (transportPaidLabel) {
-      transportPaidLabel.textContent = "Transport Rent Paid (Rs.) — Total: Rs. " + transport.toLocaleString(undefined,{maximumFractionDigits:2});
-    }
-    if (transportPaid > transport) {
-      transportPaidInput.setCustomValidity("Transport Rent Paid cannot exceed calculated rent of Rs. " + transport.toLocaleString(undefined,{maximumFractionDigits:2}));
-      if (transportWarning) transportWarning.textContent = "Warning: amount exceeds calculated rent by Rs. " + (transportPaid - transport).toLocaleString(undefined,{maximumFractionDigits:2});
-    } else {
-      transportPaidInput.setCustomValidity("");
-      if (transportWarning) transportWarning.textContent = "";
-    }
-  }
+  var totalNet = 0, totalBill = 0, totalPayable = 0, totalMillSale = 0, totalEstimatedProfit = 0;
+  var totalTransport = 0, totalTransportPaid = 0;
 
-  var totalBill = 0, totalPayable = 0, totalMillSale = 0, totalEstimatedProfit = 0;
   rows.forEach(function(row) {
     var kgEl = row.querySelector("[name=\"row_kg[]\"]");
     var rateEl = row.querySelector("[name=\"row_rate[]\"]");
     var millRateEl = row.querySelector("[name=\"row_mill_rate[]\"]");
+    var byMillHid = row.querySelector(\'input[name="row_transport_paid_by_mill[]"]\');
+    var byMillBtn = row.querySelector(".row-by-mill-btn");
+    var rentPmEl = row.querySelector(".row-rent-pm");
+    var rentPmHid = row.querySelector(\'input[name="row_transport_rent_per_mann[]"]\');
+    var rentPaidEl = row.querySelector(".row-rent-paid");
+    var rentPaidHid = row.querySelector(\'input[name="row_transport_rent_paid[]"]\');
+    var rentFullChk = row.querySelector(".row-rent-full");
+    var rentFullWrap = row.querySelector(".row-full-wrap");
+    var paidLabel = row.querySelector(".row-paid-label");
+    var warnEl = row.querySelector(".row-rent-warn");
+
+    var paidByMill = !!(byMillHid && byMillHid.value === "1");
+    if (byMillBtn) {
+      byMillBtn.classList.toggle("is-active", paidByMill);
+      byMillBtn.setAttribute("aria-pressed", paidByMill ? "true" : "false");
+    }
+    if (rentFullWrap) {
+      rentFullWrap.style.opacity = paidByMill ? "0.5" : "1";
+      rentFullWrap.style.color = paidByMill ? "#9CA3AF" : "";
+      rentFullWrap.style.cursor = paidByMill ? "not-allowed" : "pointer";
+    }
+    if (rentPmEl) rentPmEl.disabled = false;
+    if (paidByMill) {
+      if (rentFullChk) { rentFullChk.checked = false; rentFullChk.disabled = true; }
+      if (rentPaidEl) { rentPaidEl.value = "0"; rentPaidEl.disabled = true; }
+    } else {
+      if (rentFullChk) rentFullChk.disabled = false;
+    }
+
     var gross = parseFloat(kgEl ? kgEl.value : 0) || 0;
+    var net = Math.max(0, gross);
     var rate = parseFloat(rateEl ? rateEl.value : 0) || 0;
     var millRate = parseFloat(millRateEl ? millRateEl.value : 0) || 0;
-    var net = Math.max(0, gross);
+    var rentPerMann = parseFloat(rentPmEl ? rentPmEl.value : 0) || 0;
+    var rowTransport = (net / 40) * rentPerMann;
+    if (!paidByMill && rentFullChk && rentFullChk.checked && rentPaidEl) {
+      rentPaidEl.value = rowTransport > 0 ? rowTransport.toFixed(2) : "0";
+    }
+    if (rentPaidEl) {
+      rentPaidEl.disabled = paidByMill || !(rentPerMann > 0);
+      if (paidByMill || rentPerMann <= 0) rentPaidEl.value = "0";
+      rentPaidEl.max = rowTransport.toFixed(2);
+    }
+    var rowPaid = paidByMill ? 0 : (parseFloat(rentPaidEl ? rentPaidEl.value : 0) || 0);
+    if (rentPmHid) rentPmHid.value = rentPerMann.toString();
+    if (rentPaidHid) rentPaidHid.value = rowPaid.toString();
+
+    if (paidLabel) {
+      paidLabel.textContent = "Rent Paid — Total: Rs. " + rowTransport.toLocaleString(undefined,{maximumFractionDigits:2});
+    }
+    if (rentPaidEl) {
+      if (!paidByMill && rowPaid > rowTransport + 0.009) {
+        rentPaidEl.setCustomValidity("Transport Rent Paid cannot exceed calculated rent of Rs. " + rowTransport.toLocaleString(undefined,{maximumFractionDigits:2}));
+        if (warnEl) warnEl.textContent = "Warning: exceeds rent by Rs. " + (rowPaid - rowTransport).toLocaleString(undefined,{maximumFractionDigits:2});
+      } else {
+        rentPaidEl.setCustomValidity("");
+        if (warnEl) warnEl.textContent = "";
+      }
+    }
+
     var bill = net / 40 * rate;
-    var rentShare = (net / 40) * rentPerMann;
     var payable = Math.max(0, bill);
     var millSale = net / 40 * millRate;
-    var estimatedProfit = millSale - bill - rentShare;
+    var effectiveTransport = paidByMill ? 0 : rowTransport;
+    var estimatedProfit = millSale - bill - effectiveTransport;
+    totalNet += net;
     totalBill += bill;
     totalPayable += payable;
     totalMillSale += millSale;
+    totalTransport += effectiveTransport;
+    totalTransportPaid += rowPaid;
     totalEstimatedProfit += estimatedProfit;
+
     var summary = row.querySelector(".gana-row-summary");
     if (summary) {
-      summary.innerHTML = "Gross: " + gross.toFixed(2) + " KG &nbsp; | &nbsp; Net: " + net.toFixed(2) + " KG &nbsp; | &nbsp; Bill: Rs. " + bill.toLocaleString(undefined,{maximumFractionDigits:2}) + " &nbsp; | &nbsp; Mill: Rs. " + millSale.toLocaleString(undefined,{maximumFractionDigits:2}) + " &nbsp; | &nbsp; Transport: Rs. " + rentShare.toLocaleString(undefined,{maximumFractionDigits:2}) + " &nbsp; | &nbsp; <strong>Payable: Rs. " + payable.toLocaleString(undefined,{maximumFractionDigits:2}) + "</strong> &nbsp; | &nbsp; Profit: Rs. " + estimatedProfit.toLocaleString(undefined,{maximumFractionDigits:2});
+      var tLabel = paidByMill ? ("Rs. " + rowTransport.toLocaleString(undefined,{maximumFractionDigits:2}) + " (Paid by Mill)") : ("Rs. " + rowTransport.toLocaleString(undefined,{maximumFractionDigits:2}) + " (Paid: Rs. " + rowPaid.toLocaleString(undefined,{maximumFractionDigits:2}) + ")");
+      summary.innerHTML = "Gross: " + gross.toFixed(2) + " KG &nbsp; | &nbsp; Net: " + net.toFixed(2) + " KG &nbsp; | &nbsp; Bill: Rs. " + bill.toLocaleString(undefined,{maximumFractionDigits:2}) + " &nbsp; | &nbsp; Mill: Rs. " + millSale.toLocaleString(undefined,{maximumFractionDigits:2}) + " &nbsp; | &nbsp; Transport: " + tLabel + " &nbsp; | &nbsp; <strong>Payable: Rs. " + payable.toLocaleString(undefined,{maximumFractionDigits:2}) + "</strong> &nbsp; | &nbsp; Profit: Rs. " + estimatedProfit.toLocaleString(undefined,{maximumFractionDigits:2});
     }
   });
   var grand = document.getElementById(isEdit ? "ganaEditGrandSummary" : "ganaCreateGrandSummary");
   if (grand) {
-    var transportBal = Math.max(0, transport - transportPaid);
-    grand.innerHTML = "<strong>Overall Net: " + totalNet.toFixed(2) + " KG (" + (totalNet/40).toFixed(2) + " Mann)</strong> &nbsp; | &nbsp; Supplier Bills: Rs. " + totalBill.toLocaleString(undefined,{maximumFractionDigits:2}) + " &nbsp; | &nbsp; Mill Sale: Rs. " + totalMillSale.toLocaleString(undefined,{maximumFractionDigits:2}) + " &nbsp; | &nbsp; Transport Rent: Rs. " + transport.toLocaleString(undefined,{maximumFractionDigits:2}) + " (Paid: Rs. " + transportPaid.toLocaleString(undefined,{maximumFractionDigits:2}) + ", Bal: Rs. " + transportBal.toLocaleString(undefined,{maximumFractionDigits:2}) + ") &nbsp; | &nbsp; <strong>Estimated Profit: Rs. " + totalEstimatedProfit.toLocaleString(undefined,{maximumFractionDigits:2}) + "</strong> &nbsp; | &nbsp; <strong>Total Payable: Rs. " + totalPayable.toLocaleString(undefined,{maximumFractionDigits:2}) + "</strong>";
+    var transportBal = Math.max(0, totalTransport - totalTransportPaid);
+    grand.innerHTML = "<strong>Overall Net: " + totalNet.toFixed(2) + " KG (" + (totalNet/40).toFixed(2) + " Mann)</strong> &nbsp; | &nbsp; Supplier Bills: Rs. " + totalBill.toLocaleString(undefined,{maximumFractionDigits:2}) + " &nbsp; | &nbsp; Mill Sale: Rs. " + totalMillSale.toLocaleString(undefined,{maximumFractionDigits:2}) + " &nbsp; | &nbsp; Transport Rent: Rs. " + totalTransport.toLocaleString(undefined,{maximumFractionDigits:2}) + " (Paid: Rs. " + totalTransportPaid.toLocaleString(undefined,{maximumFractionDigits:2}) + ", Bal: Rs. " + transportBal.toLocaleString(undefined,{maximumFractionDigits:2}) + ") &nbsp; | &nbsp; <strong>Estimated Profit: Rs. " + totalEstimatedProfit.toLocaleString(undefined,{maximumFractionDigits:2}) + "</strong> &nbsp; | &nbsp; <strong>Total Payable: Rs. " + totalPayable.toLocaleString(undefined,{maximumFractionDigits:2}) + "</strong>";
   }
 }
-function addGanaEditSupRow(data) {
+function addGanaEditSupRow(data, parentPurchase) {
   data = data || {};
+  parentPurchase = parentPurchase || {};
   var d = document.createElement("div");
-  d.style.cssText = "display:grid;grid-template-columns:1.6fr 0.8fr 0.8fr 1fr 1fr auto;gap:8px;align-items:end;background:var(--muted-surface);padding:8px;border-radius:10px";
-  d.innerHTML = `<label><span>Supplier <b style="color:#DC2626">*</b></span><select name="row_supplier_id[]" required>` + ganaSupOpts + `</select></label>` +
-    `<label><span>Mann <b style="color:#DC2626">*</b></span><input type="number" step="0.01" min="0.01" name="row_mann[]" value="0" required oninput=\'syncGanaEditMann(this);updateGanaSummaries("ganaEditSupRows")\'></label>` +
-    `<label><span>KG <b style="color:#DC2626">*</b></span><input type="number" step="0.01" min="0.1" name="row_kg[]" value="0" required oninput=\'syncGanaEditKg(this);updateGanaSummaries("ganaEditSupRows")\'></label>` +
-    `<label><span>Rate/Mann <b style="color:#DC2626">*</b></span><input type="number" step="0.01" min="0.01" name="row_rate[]" value="0" required oninput=\'updateGanaSummaries("ganaEditSupRows")\'></label>` +
-    `<label><span>Rate/Mann (Mill) <b style="color:#DC2626">*</b></span><input type="number" step="0.01" min="0.01" name="row_mill_rate[]" value="0" required oninput=\'updateGanaSummaries("ganaEditSupRows")\'></label>` +
-    `<button type="button" class="btn-icon danger" onclick=\'this.parentElement.remove();updateGanaSummaries("ganaEditSupRows")\'>×</button>` +
-    `<div class="gana-row-summary" style="grid-column:1/-1;color:var(--muted);font-size:12px"></div>`;
+  d.className = "gana-sup-row";
+  d.style.cssText = "background:var(--muted-surface);padding:10px;border-radius:10px;border:1px solid var(--border)";
+  var rowVeh = data.vehicle_id ? (ganaVehicles[data.vehicle_id] || null) : null;
+  var rowVehLabel = rowVeh ? ((rowVeh.name || "Vehicle") + (rowVeh.registration_number ? " — " + rowVeh.registration_number : "")) : "+ Add Vehicle";
+  d.innerHTML = buildGanaSupRowHtml("ganaEditSupRows", "gpe_transporter_id", rowVehLabel);
   document.getElementById("ganaEditSupRows").appendChild(d);
   d.querySelector(\'select[name="row_supplier_id[]"]\').value = data.supplier_id || "";
+  d.querySelector(\'input[name="row_vehicle_id[]"]\').value = data.vehicle_id || "";
+  var byMill = (data.transport_paid_by_mill !== undefined && data.transport_paid_by_mill !== "") ? data.transport_paid_by_mill : (parentPurchase.transport_paid_by_mill || "0");
+  var rentPm = (data.transport_rent_per_mann !== undefined && data.transport_rent_per_mann !== "") ? data.transport_rent_per_mann : (parentPurchase.transport_rent_per_mann || "0");
+  var rentPd = (data.transport_rent_paid !== undefined && data.transport_rent_paid !== "") ? data.transport_rent_paid : "0";
+  d.querySelector(\'input[name="row_transport_paid_by_mill[]"]\').value = byMill === "1" ? "1" : "0";
+  d.querySelector(".row-rent-pm").value = rentPm || "0";
+  d.querySelector(".row-rent-paid").value = rentPd || "0";
   d.querySelector(\'input[name="row_kg[]"]\').value = data.gross_kg || "0";
   d.querySelector(\'input[name="row_mann[]"]\').value = +((parseFloat(d.querySelector(\'input[name="row_kg[]"]\').value) || 0) / 40).toFixed(2);
   d.querySelector(\'input[name="row_rate[]"]\').value = data.rate_per_mann || "0";
@@ -1259,20 +1491,9 @@ function openGanaPurEdit(data) {
   var vehicle = p.vehicle_id ? (ganaVehicles[p.vehicle_id] || null) : null;
   if (!tid && vehicle) tid = vehicle.transporter_id || "";
   document.getElementById("gpe_transporter_id").value = tid;
-  document.getElementById("gpe_vehicle_id").value = p.vehicle_id || "";
-  var vehicleText = document.getElementById("gpe_vehicle_text");
-  var vehicleButton = document.getElementById("gpeVehicleButton");
-  if (vehicleText) vehicleText.textContent = vehicle ? ((vehicle.name || "Vehicle") + (vehicle.registration_number ? " — " + vehicle.registration_number : "")) : "No vehicle selected";
-  if (vehicleButton) vehicleButton.textContent = vehicle ? "Change Vehicle" : "+ Add Vehicle";
-  var perMann = p.transport_rent_per_mann;
-  if ((perMann === undefined || perMann === "") && parseFloat(p.total_net_kg || 0) > 0 && parseFloat(p.transport_rent || 0) > 0) {
-    perMann = +((parseFloat(p.transport_rent) / (parseFloat(p.total_net_kg) / 40)).toFixed(2));
-  }
-  document.getElementById("gpe_transport_rent").value = perMann || "0";
-  document.getElementById("gpe_transport_rent_paid").value = p.transport_rent_paid || "0";
   document.getElementById("gpe_notes").value = p.notes || "";
   document.getElementById("ganaEditSupRows").innerHTML = "";
-  (data.rows || []).forEach(function(row) { addGanaEditSupRow(row); });
+  (data.rows || []).forEach(function(row) { addGanaEditSupRow(row, p); });
   updateGanaSummaries("ganaEditSupRows");
   openModal("ganaPurEditModal");
 }
