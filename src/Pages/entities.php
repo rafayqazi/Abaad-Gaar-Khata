@@ -384,10 +384,23 @@ function handleEntityRoute(string $route): bool
                 $printCompanyPhone = trim((string)($printBrand['phone'] ?? ''));
                 echo '<style>
 .supplier-ledger-print-brand{display:none}
+.supplier-ledger-table-wrap{width:100%;max-width:none;margin:0}
+.supplier-ledger-table{width:100%!important;min-width:900px;table-layout:fixed}
+.supplier-ledger-table th,.supplier-ledger-table td{padding:9px 10px;white-space:nowrap}
+.supplier-ledger-table th:nth-child(1){width:12%}
+.supplier-ledger-table th:nth-child(2){width:15%}
+.supplier-ledger-table th:nth-child(3){width:14%}
+.supplier-ledger-table th:nth-child(4){width:12%}
+.supplier-ledger-table th:nth-child(5){width:15%}
+.supplier-ledger-table th:nth-child(6){width:13%}
+.supplier-ledger-table th:nth-child(7){width:10%}
+.supplier-ledger-table th:nth-child(8){width:9%}
 @media print{
   @page{size:A4 portrait;margin:0}
   html,body{margin:0!important}
   .main-content{padding:10mm 8mm 12mm!important}
+  .supplier-ledger-table-wrap{width:100%;max-width:none}
+  .supplier-ledger-table{width:100%!important;min-width:0}
   .supplier-ledger-print-brand{display:flex!important;align-items:center;gap:12px;margin:0 0 12px;padding:0 0 10px;border-bottom:2px solid #0a4d2e;color:#1f2937}
   .supplier-ledger-print-brand img{max-width:60px;max-height:48px;object-fit:contain}
   .supplier-ledger-print-brand strong{display:block;color:#0a4d2e;font-size:16pt}
@@ -485,6 +498,14 @@ function openSupplierPay(data) {
                 $st = $supplierStats[$viewId] ?? ['opening' => 0, 'purchase_total' => 0, 'paid_total' => 0, 'balance' => 0];
                 $pRows = array_filter(CsvStore::read('purchase_invoices'), fn($p) => (string)($p['supplier_id'] ?? '') === $viewId);
                 $gRows = array_filter(CsvStore::read('gana_purchase_suppliers'), fn($g) => (string)($g['supplier_id'] ?? '') === $viewId);
+                $supplierPurchaseIds = array_fill_keys(array_map(fn($p) => (string)$p['id'], $pRows), true);
+                $purchaseItemsByInvoice = [];
+                foreach (CsvStore::read('purchase_items') as $purchaseItem) {
+                    $purchaseId = (string)($purchaseItem['purchase_id'] ?? '');
+                    if (isset($supplierPurchaseIds[$purchaseId])) {
+                        $purchaseItemsByInvoice[$purchaseId][] = $purchaseItem;
+                    }
+                }
                 $gpMap = Services::indexBy(CsvStore::read('gana_purchases'));
                 $payRows = array_filter(CsvStore::read('payments'), fn($pay) => ($pay['party_type'] ?? '') === 'supplier' && (string)($pay['party_id'] ?? '') === $viewId);
                 $ledgerTimestamp = static function (array $record, string $fallback): int {
@@ -529,11 +550,19 @@ function openSupplierPay(data) {
                 echo '<div class="kpi-card"><div><span>Net Payable Balance</span><strong>' . h(money($st['balance'])) . '</strong></div><div class="kpi-icon gold">' . Layout::icon('dollar-sign', 20) . '</div></div>';
                 echo '</div>';
 
-                echo '<section class="panel"><h3>Ledger Entries</h3><div class="table-wrap"><table><thead><tr><th>Ref / Invoice</th><th>Type</th><th>Date</th><th>Net KG</th><th>Payable</th><th>Paid</th><th>Actions</th></tr></thead><tbody>';
+                echo '<section class="panel"><h3>Ledger Entries</h3><div class="table-wrap supplier-ledger-table-wrap"><table class="supplier-ledger-table"><thead><tr><th>Date</th><th>Type</th><th>Mann</th><th>Rate/Mann</th><th>Transport Rent</th><th>Payable</th><th>Paid</th><th>Actions</th></tr></thead><tbody>';
                 foreach ($ledgerEntries as $ledgerEntry) {
                     if ($ledgerEntry['kind'] === 'wheat') {
                         $p = $ledgerEntry['record'];
-                        echo '<tr><td><strong>' . h($p['invoice_number']) . '</strong></td><td>Wheat Purchase</td><td>' . h($p['purchase_date']) . '</td><td>' . number_format((float)$p['net_kg'], 0) . ' kg</td><td>' . h(money($p['net_payable'])) . '</td><td>' . h(money($p['paid_amount'])) . '</td>';
+                        $grossMann = 0.0;
+                        $weightedRate = 0.0;
+                        foreach ($purchaseItemsByInvoice[(string)$p['id']] ?? [] as $purchaseItem) {
+                            $itemMann = (float)($purchaseItem['gross_kg'] ?? 0) / KG_PER_MANN;
+                            $grossMann += $itemMann;
+                            $weightedRate += $itemMann * (float)($purchaseItem['rate_per_mann'] ?? 0);
+                        }
+                        $ratePerMann = $grossMann > 0 ? $weightedRate / $grossMann : null;
+                        echo '<tr><td>' . h($p['purchase_date']) . '</td><td>Wheat Purchase</td><td>' . h(formatMannKg((float)$p['net_kg'])) . '</td><td>' . ($ratePerMann !== null ? h(money($ratePerMann)) : '—') . '</td><td>' . h(money($p['transport_rent'])) . '</td><td>' . h(money($p['net_payable'])) . '</td><td>' . h(money($p['paid_amount'])) . '</td>';
                         echo '<td class="no-print"><form method="post" data-confirm="Delete this ledger purchase entry?" style="display:inline"><input type="hidden" name="csrf" value="' . h(csrfToken()) . '"><input type="hidden" name="action" value="delete_ledger_trip"><input type="hidden" name="ledger_id" value="' . h($viewId) . '"><input type="hidden" name="trip_type" value="wheat"><input type="hidden" name="trip_id" value="' . h($p['id']) . '"><button class="btn-icon danger" title="Delete Purchase">' . Layout::icon('trash2', 14) . '</button></form></td></tr>';
                     } elseif ($ledgerEntry['kind'] === 'gana') {
                         $g = $ledgerEntry['record'];
@@ -547,16 +576,16 @@ function openSupplierPay(data) {
                             'focus_vehicle' => $focusVehicleId,
                             'focus_supplier_row' => (string)($g['id'] ?? ''),
                         ]);
-                        echo '<tr><td><strong>' . h($gp['invoice_number'] ?? 'GAN') . '</strong></td><td>Gana Purchase</td><td>' . h($gp['purchase_date'] ?? '') . '</td><td>' . number_format((float)$g['net_kg'], 0) . ' kg</td><td>' . h(money($g['amount'])) . '</td><td>' . h(money($g['paid_amount'])) . '</td>';
+                        echo '<tr><td>' . h($gp['purchase_date'] ?? '') . '</td><td>Gana Purchase</td><td>' . h(formatMannKg((float)$g['net_kg'])) . '</td><td>' . h(money($g['rate_per_mann'] ?? 0)) . '</td><td>' . h(money($g['transport_rent'] ?? 0)) . '</td><td>' . h(money($g['amount'])) . '</td><td>' . h(money($g['paid_amount'])) . '</td>';
                         echo '<td class="no-print"><a href="' . h($ganaPurchaseHref) . '" class="btn-icon" title="Open this entry in Gana Purchase">' . Layout::icon('edit', 14) . '</a></td></tr>';
                     } else {
                         $pay = $ledgerEntry['record'];
                         $payJson = h(json_encode($pay, JSON_UNESCAPED_UNICODE));
-                        echo '<tr><td>Settlement</td><td>Payment</td><td>' . h($pay['payment_date']) . '</td><td>—</td><td>—</td><td><strong>' . h(money($pay['amount'])) . '</strong></td>';
+                        echo '<tr><td>' . h($pay['payment_date']) . '</td><td>Payment</td><td>—</td><td>—</td><td>—</td><td>—</td><td><strong>' . h(money($pay['amount'])) . '</strong></td>';
                         echo '<td class="no-print" style="display:flex;gap:6px"><button type="button" class="btn-icon" title="Edit Payment" onclick=\'openLedgerPaymentEdit(' . $payJson . ', ' . h(json_encode($viewId)) . ')\'>' . Layout::icon('edit', 14) . '</button><form method="post" data-confirm="Delete this payment entry?" style="display:inline"><input type="hidden" name="csrf" value="' . h(csrfToken()) . '"><input type="hidden" name="action" value="delete_ledger_payment"><input type="hidden" name="ledger_id" value="' . h($viewId) . '"><input type="hidden" name="payment_id" value="' . h($pay['id']) . '"><button class="btn-icon danger" title="Delete Payment">' . Layout::icon('trash2', 14) . '</button></form></td></tr>';
                     }
                 }
-                if (empty($pRows) && empty($gRows) && empty($payRows)) echo '<tr><td colspan="7" style="text-align:center;color:var(--muted)">No ledger entries yet.</td></tr>';
+                if (empty($pRows) && empty($gRows) && empty($payRows)) echo '<tr><td colspan="8" style="text-align:center;color:var(--muted)">No ledger entries yet.</td></tr>';
                 echo '</tbody></table></div></section>';
             } elseif ($table === 'customers') {
                 $st = $customerStats[$viewId] ?? ['opening' => 0, 'sales_total' => 0, 'paid_total' => 0, 'balance' => 0];
