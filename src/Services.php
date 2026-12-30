@@ -424,7 +424,7 @@ final class Services
             } elseif ($partyType === 'vehicle') {
                 $vehicle = $vehicles[$partyId] ?? null;
                 $transporterId = (string)($vehicle['transporter_id'] ?? '');
-                $partyName = ($transporters[$transporterId]['name'] ?? 'Transporter') . ' - ' . (($vehicle['registration_number'] ?? '') ?: ($vehicle['name'] ?? 'Vehicle'));
+                $partyName = ($transporters[$transporterId]['name'] ?? 'Transporter') . ' - ' . (($vehicle['registration_number'] ?? '') ?: 'Vehicle');
             }
 
             $referenceType = (string)($payment['reference_type'] ?? '');

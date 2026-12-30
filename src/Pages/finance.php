@@ -41,7 +41,9 @@ function handleFinanceRoutes(string $route): bool
                     'account_type' => 'cash',
                     'bank_account_id' => '',
                     'category' => $partyType === 'customer' ? 'Customer Receipt' : (($partyType === 'transporter' || $partyType === 'vehicle') ? 'Transporter Payment' : 'Supplier Payment'),
-                    'party_name' => $party['name'] ?? '',
+                    'party_name' => $partyType === 'vehicle'
+                        ? (($party['registration_number'] ?? '') ?: 'Vehicle')
+                        : ($party['name'] ?? ''),
                     'reference_type' => 'settlement',
                     'reference_id' => $partyId,
                     'description' => $note,

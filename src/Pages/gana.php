@@ -9,17 +9,15 @@ function resolvePendingGanaVehicle(array $post, string $transporterId): string
     if ($vehicleId !== '__new_vehicle__') {
         return $vehicleId;
     }
-    $name = trim((string)($post['pending_vehicle_name'] ?? ''));
     $registrationNumber = trim((string)($post['pending_vehicle_number'] ?? ''));
     $description = trim((string)($post['pending_vehicle_description'] ?? ''));
-    if ($transporterId === '' || $name === '' || $registrationNumber === '') {
+    if ($transporterId === '' || $registrationNumber === '') {
         return '';
     }
     foreach (CsvStore::read('vehicles') as $vehicle) {
         if ((string)($vehicle['transporter_id'] ?? '') === $transporterId
             && strcasecmp(trim((string)($vehicle['registration_number'] ?? '')), $registrationNumber) === 0) {
             CsvStore::update('vehicles', (string)$vehicle['id'], [
-                'name' => $name,
                 'registration_number' => $registrationNumber,
                 'description' => $description,
                 'active' => '1',
@@ -29,7 +27,6 @@ function resolvePendingGanaVehicle(array $post, string $transporterId): string
     }
     $vehicle = CsvStore::insert('vehicles', [
         'transporter_id' => $transporterId,
-        'name' => $name,
         'registration_number' => $registrationNumber,
         'description' => $description,
         'color' => '#059669',
@@ -282,7 +279,6 @@ tfoot{background:#f0f7f3;font-weight:800}
 tfoot td{border-top:2px solid #bfd8ca}
 .row-no{color:#07805b;font-weight:800}
 .supplier-name{display:block;font-weight:700}
-.vehicle-name{display:block;font-weight:700}
 .muted{display:block;margin-top:3px;color:#71837b;font-size:10px}
 .paid-by-mill{color:#bd3434;font-weight:800}
 .urdu-note{margin:18px 0 12px;padding:11px 14px;border:1px solid #efd9a8;border-right:4px solid #d5a333;border-radius:9px;background:#fff9e9;color:#6a4b11;text-align:right;font-family:"Noto Nastaliq Urdu","Noto Naskh Arabic","Jameel Noori Nastaleeq",serif;font-size:14px}
@@ -316,7 +312,6 @@ HTML;
         $vehicleId = (string)($row['vehicle_id'] ?? ($purchase['vehicle_id'] ?? ''));
         $supplierName = $suppliers[$supplierId]['name'] ?? '—';
         $vehicle = $vehicles[$vehicleId] ?? [];
-        $vehicleName = trim((string)($vehicle['name'] ?? ''));
         $vehicleNumber = trim((string)($vehicle['registration_number'] ?? ''));
         $netKg = (float)($row['net_kg'] ?? $row['gross_kg'] ?? 0);
         $supplierAmount = (float)($row['amount'] ?? 0);
@@ -332,7 +327,7 @@ HTML;
             : h(money($row['transport_rent'] ?? 0)) . '<span class="muted">Paid ' . h(money($row['transport_rent_paid'] ?? 0)) . '</span>';
         $supplierAmountTotal += $supplierAmount;
         $millAmountTotal += $millAmount;
-        echo '<tr><td class="row-no">' . str_pad((string)($index + 1), 2, '0', STR_PAD_LEFT) . '</td><td><span class="supplier-name">' . h($supplierName) . '</span></td><td><span class="vehicle-name">' . h($vehicleName !== '' ? $vehicleName : '—') . '</span><span class="muted">' . h($vehicleNumber !== '' ? $vehicleNumber : 'Vehicle number not set') . '</span></td><td>' . h(formatMannKg($netKg)) . '</td><td>' . h(money($row['rate_per_mann'] ?? 0)) . '</td><td><strong>' . h(money($supplierAmount)) . '</strong></td><td>' . h(money($millRate)) . '</td><td><strong>' . h(money($millAmount)) . '</strong></td><td>' . $transportText . '</td></tr>';
+        echo '<tr><td class="row-no">' . str_pad((string)($index + 1), 2, '0', STR_PAD_LEFT) . '</td><td><span class="supplier-name">' . h($supplierName) . '</span></td><td><span class="muted">' . h($vehicleNumber !== '' ? $vehicleNumber : 'Vehicle number not set') . '</span></td><td>' . h(formatMannKg($netKg)) . '</td><td>' . h(money($row['rate_per_mann'] ?? 0)) . '</td><td><strong>' . h(money($supplierAmount)) . '</strong></td><td>' . h(money($millRate)) . '</td><td><strong>' . h(money($millAmount)) . '</strong></td><td>' . $transportText . '</td></tr>';
     }
     echo '</tbody><tfoot><tr><td colspan="3">Parent invoice totals</td><td>' . h(formatMannKg((float)($purchase['total_net_kg'] ?? 0))) . '</td><td></td><td>' . h(money($supplierTotal > 0 ? $supplierTotal : $supplierAmountTotal)) . '</td><td></td><td>' . h(money($millTotal > 0 ? $millTotal : $millAmountTotal)) . '</td><td>' . h(money($purchase['transport_rent'] ?? 0)) . '</td></tr></tfoot></table></div></section>';
     echo '<p class="urdu-note" dir="rtl" lang="ur">یہ انوائس سافٹ ویئر کے ذریعے تیار کی گئی ہے۔ اس میں غلطی ممکن ہے، براہِ کرم ادائیگی یا ریکارڈ سے پہلے تفصیلات کی تصدیق کر لیں۔</p>';
@@ -581,15 +576,14 @@ function handleGanaRoutes(string $route): bool
                 if (empty($mEntries)) {
                     echo '<div class="empty-state">No entries assigned to this mill yet. Select this mill when creating a Gana Purchase.</div>';
                 } else {
-                    echo '<div class="table-wrap"><table class="mill-ledger-table"><thead><tr><th>Date</th><th>Invoice</th><th>Transporter</th><th>Vehicle</th><th>Paid by Mill</th><th>Net KG</th><th>Katoti</th><th>Rate/Mann</th><th>Mill Bill</th><th>Received</th><th>Status</th><th class="no-print">Actions</th></tr></thead><tbody>';
+                    echo '<div class="table-wrap"><table class="mill-ledger-table"><thead><tr><th>Date</th><th>Invoice</th><th>Transporter</th><th>Vehicle Number</th><th>Paid by Mill</th><th>Net KG</th><th>Katoti</th><th>Rate/Mann</th><th>Mill Bill</th><th>Received</th><th>Status</th><th class="no-print">Actions</th></tr></thead><tbody>';
                     foreach (array_reverse($mEntries) as $entry) {
                         $purchase = $purchasesMap[(string)($entry['gana_purchase_id'] ?? '')] ?? [];
                         $invNo = $purchase['invoice_number'] ?? '—';
                         $trName = $transporters[(string)($entry['transporter_id'] ?? '')]['name'] ?? '—';
                         $vehRow = $vehicles[(string)($entry['vehicle_id'] ?? '')] ?? null;
-                        $vehName = trim((string)($vehRow['name'] ?? ''));
                         $vehNo = trim((string)($vehRow['registration_number'] ?? ''));
-                        $vehicleLabel = trim($vehName . ($vehNo !== '' ? ($vehName !== '' ? ' — ' : '') . $vehNo : ''));
+                        $vehicleLabel = $vehNo;
                         $purchaseSupplier = $purchaseSuppliersMap[(string)($entry['gana_purchase_supplier_id'] ?? '')] ?? [];
                         $transportPaidByMill = (string)($purchaseSupplier['transport_paid_by_mill'] ?? $purchase['transport_paid_by_mill'] ?? '0') === '1';
                         $eJson = h(json_encode($entry, JSON_UNESCAPED_UNICODE));
@@ -804,7 +798,6 @@ function openMillEdit(m){document.getElementById("millModalTitle").textContent="
                 $rates = $_POST['row_rate'] ?? [];
                 $millRates = $_POST['row_mill_rate'] ?? [];
                 $rowVehIds = $_POST['row_vehicle_id'] ?? [];
-                $rowPendNames = $_POST['row_pending_vehicle_name'] ?? [];
                 $rowPendNums = $_POST['row_pending_vehicle_number'] ?? [];
                 $rowPendDescs = $_POST['row_pending_vehicle_description'] ?? [];
                 $rowPaidByMills = $_POST['row_transport_paid_by_mill'] ?? [];
@@ -854,7 +847,6 @@ function openMillEdit(m){document.getElementById("millModalTitle").textContent="
                     $rowVehId = $rawRowVeh !== ''
                         ? resolvePendingGanaVehicle([
                             'vehicle_id' => $rawRowVeh,
-                            'pending_vehicle_name' => $rowPendNames[$i] ?? '',
                             'pending_vehicle_number' => $rowPendNums[$i] ?? '',
                             'pending_vehicle_description' => $rowPendDescs[$i] ?? '',
                         ], $transporterId)
@@ -1060,7 +1052,7 @@ function openMillEdit(m){document.getElementById("millModalTitle").textContent="
                         'account_type' => 'cash',
                         'bank_account_id' => '',
                         'category' => 'Vehicle / Transport Advance',
-                        'party_name' => $trRec['name'] ?? ($vehRec['name'] ?? 'Transporter'),
+                        'party_name' => $trRec['name'] ?? ($vehRec['registration_number'] ?? 'Transporter'),
                         'reference_type' => 'gana_purchase',
                         'reference_id' => $id,
                         'description' => 'Advance transport rent for ' . ($rec['invoice_number'] ?? ''),
@@ -1101,7 +1093,6 @@ function openMillEdit(m){document.getElementById("millModalTitle").textContent="
             $rates = $_POST['row_rate'] ?? [];
             $millRates = $_POST['row_mill_rate'] ?? [];
             $rowVehIds = $_POST['row_vehicle_id'] ?? [];
-            $rowPendNames = $_POST['row_pending_vehicle_name'] ?? [];
             $rowPendNums = $_POST['row_pending_vehicle_number'] ?? [];
             $rowPendDescs = $_POST['row_pending_vehicle_description'] ?? [];
             $rowPaidByMills = $_POST['row_transport_paid_by_mill'] ?? [];
@@ -1128,7 +1119,6 @@ function openMillEdit(m){document.getElementById("millModalTitle").textContent="
                 $rowVehId = $rawRowVeh !== ''
                     ? resolvePendingGanaVehicle([
                         'vehicle_id' => $rawRowVeh,
-                        'pending_vehicle_name' => $rowPendNames[$i] ?? '',
                         'pending_vehicle_number' => $rowPendNums[$i] ?? '',
                         'pending_vehicle_description' => $rowPendDescs[$i] ?? '',
                     ], $transporterId)
@@ -1267,7 +1257,7 @@ function openMillEdit(m){document.getElementById("millModalTitle").textContent="
                     'account_type' => 'cash',
                     'bank_account_id' => '',
                     'category' => 'Vehicle / Transport Advance',
-                    'party_name' => $trRec['name'] ?? ($vehRec['name'] ?? 'Transporter'),
+                    'party_name' => $trRec['name'] ?? ($vehRec['registration_number'] ?? 'Transporter'),
                     'reference_type' => 'gana_purchase',
                     'reference_id' => $gp['id'],
                     'description' => 'Advance transport rent for ' . $invNum,
@@ -1379,7 +1369,7 @@ function openMillEdit(m){document.getElementById("millModalTitle").textContent="
         if (empty($list)) {
             echo '<div class="empty-state">No Gana purchases recorded yet.</div>';
         } else {
-            echo '<div class="table-wrap"><table class="gana-purchase-table"><thead><tr><th>Invoice</th><th>Date</th><th>Mill</th><th>Transporter</th><th>Vehicle</th><th>Vehicle No.</th><th>Net Quantity</th><th>Total Bill</th><th>Status</th><th>Action</th></tr></thead><tbody>';
+            echo '<div class="table-wrap"><table class="gana-purchase-table"><thead><tr><th>Invoice</th><th>Date</th><th>Mill</th><th>Transporter</th><th>Vehicle Number</th><th>Net Quantity</th><th>Total Bill</th><th>Status</th><th>Action</th></tr></thead><tbody>';
             $millBillBySupplierId = [];
             $millReceivedBySupplierId = [];
             foreach ($millEntries as $millEntry) {
@@ -1413,7 +1403,6 @@ function openMillEdit(m){document.getElementById("millModalTitle").textContent="
                 $hasChildVehicleRows = count($purchaseVehicleRows) > 1;
                 foreach ($purchaseVehicleRows as $breakdown) {
                     $vehicle = $vehicles[(string)($breakdown['vehicle_id'] ?? '')] ?? [];
-                    $vehicleName = trim((string)($vehicle['name'] ?? ''));
                     $vehicleNumber = trim((string)($vehicle['registration_number'] ?? ''));
                     $vehicleBill = 0.0;
                     $supplierBill = 0.0;
@@ -1447,7 +1436,7 @@ function openMillEdit(m){document.getElementById("millModalTitle").textContent="
                     }
                     $childRowId = (string)($breakdown['supplier_row_id'] ?? $rowVehicleId);
                     $rowId = 'gana-purchase-row-' . (string)$r['id'] . '-child-' . $childRowId;
-                    echo '<tr id="' . h($rowId) . '" class="' . h($rowClass) . '" data-search-item><td><strong>' . h($r['invoice_number']) . '</strong>' . $rowRelation . '</td><td>' . h($r['purchase_date']) . '</td><td>' . h($millName) . '</td><td>' . h($trName ?: '—') . '</td><td>' . h($vehicleName !== '' ? $vehicleName : '—') . '</td><td>' . h($vehicleNumber !== '' ? $vehicleNumber : '—') . '</td><td>' . h(formatMannKg((float)$breakdown['net_kg'])) . '</td><td>' . h(money($displayBill)) . '</td><td><span class="badge ' . ($soldOut ? 'gray' : 'green') . '">' . h($r['status'] ?: 'Active') . '</span></td>';
+                    echo '<tr id="' . h($rowId) . '" class="' . h($rowClass) . '" data-search-item><td><strong>' . h($r['invoice_number']) . '</strong>' . $rowRelation . '</td><td>' . h($r['purchase_date']) . '</td><td>' . h($millName) . '</td><td>' . h($trName ?: '—') . '</td><td>' . h($vehicleNumber !== '' ? $vehicleNumber : '—') . '</td><td>' . h(formatMannKg((float)$breakdown['net_kg'])) . '</td><td>' . h(money($displayBill)) . '</td><td><span class="badge ' . ($soldOut ? 'gray' : 'green') . '">' . h($r['status'] ?: 'Active') . '</span></td>';
                     echo '<td>';
                     if ($firstVehicleRow) {
                         $printInvoiceHref = 'gana-purchase?' . http_build_query(['print_invoice' => (string)$r['id']]);
@@ -1511,7 +1500,7 @@ function openMillEdit(m){document.getElementById("millModalTitle").textContent="
         echo '<dialog class="modal" id="quickVehicleModal"><div class="modal-head"><h2>Add Vehicle</h2><button type="button" class="btn-icon" onclick="closeModal(this)">' . Layout::icon('x', 16) . '</button></div>';
         echo '<form method="post" id="quickVehicleForm"><input type="hidden" name="csrf" value="' . h(csrfToken()) . '"><input type="hidden" name="transporter_id" id="quickVehicleTransporter">';
         echo '<div id="quickVehicleExisting" style="display:none;margin-bottom:4px"></div>';
-        echo '<label>Vehicle Name<input type="text" name="name" id="quickVehicleName" required></label><label>Vehicle Number<input type="text" name="registration_number" required></label><label>Notes<input type="text" name="description"></label>';
+        echo '<label>Vehicle Number<input type="text" name="registration_number" id="quickVehicleNumber" required></label><label>Notes<input type="text" name="description"></label>';
         echo '<div id="quickVehicleError" style="display:none;color:#b91c1c;font-size:13px"></div><div class="form-actions"><button type="button" class="btn-muted" onclick="closeModal(this)">Cancel</button><button type="submit" class="btn-primary">Save &amp; Select Vehicle</button></div></form></dialog>';
         echo '<script>
 var ganaSupOpts = ' . json_encode($supOpts) . ';
@@ -1541,7 +1530,7 @@ function clearGanaVehicle(hiddenId, textId) {
   if (hidden) hidden.value = "";
   if (text) text.textContent = "No vehicle selected";
   var prefix = hiddenId === "gpCreateVehicle" ? "gpPendingVehicle" : "gpePendingVehicle";
-  ["Name","Number","Description"].forEach(function(suffix){
+  ["Number","Description"].forEach(function(suffix){
     var pending = document.getElementById(prefix + suffix);
     if (pending) pending.value = "";
   });
@@ -1565,20 +1554,19 @@ function renderQuickExistingVehicles(transporterId) {
     b.type = "button";
     b.className = "btn-muted";
     b.style.cssText = "padding:5px 10px;font-size:12px";
-    b.textContent = (v.name || "Vehicle") + (v.registration_number ? " — " + v.registration_number : "");
+    b.textContent = v.registration_number || "No Number";
     b.onclick = function() {
-      applySelectedVehicle(String(v.id), b.textContent, "", "", "");
+      applySelectedVehicle(String(v.id), b.textContent, "", "");
       closeModal(document.querySelector("#quickVehicleModal .modal-head button"));
       showToast("Vehicle selected.", "success");
     };
     wrap.appendChild(b);
   });
 }
-function applySelectedVehicle(vehicleId, label, name, number, description) {
+function applySelectedVehicle(vehicleId, label, number, description) {
   if (quickVehicleTargetRow) {
     var row = quickVehicleTargetRow;
     row.querySelector(\'input[name="row_vehicle_id[]"]\').value = vehicleId;
-    row.querySelector(\'input[name="row_pending_vehicle_name[]"]\').value = name;
     row.querySelector(\'input[name="row_pending_vehicle_number[]"]\').value = number;
     row.querySelector(\'input[name="row_pending_vehicle_description[]"]\').value = description;
     var rBtn = row.querySelector(".row-veh-btn");
@@ -1595,7 +1583,6 @@ function applySelectedVehicle(vehicleId, label, name, number, description) {
   if (text) text.textContent = label || "No vehicle selected";
   if (button) button.textContent = vehicleId ? "Change Vehicle" : "+ Add Vehicle";
   var prefix = quickVehicleHiddenId === "gpCreateVehicle" ? "gpPendingVehicle" : "gpePendingVehicle";
-  document.getElementById(prefix + "Name").value = name;
   document.getElementById(prefix + "Number").value = number;
   document.getElementById(prefix + "Description").value = description;
 }
@@ -1617,7 +1604,7 @@ function openAddGanaVehicle(transporterSelectId, vehicleHiddenId, vehicleTextId,
   document.getElementById("quickVehicleError").style.display = "none";
   renderQuickExistingVehicles(transporterId);
   openModal("quickVehicleModal");
-  setTimeout(function(){ document.getElementById("quickVehicleName").focus(); }, 50);
+  setTimeout(function(){ document.getElementById("quickVehicleNumber").focus(); }, 50);
 }
 function openAddRowGanaVehicle(btn, transporterSelectId) {
   var transporterSel = document.getElementById(transporterSelectId);
@@ -1637,21 +1624,20 @@ function openAddRowGanaVehicle(btn, transporterSelectId) {
   document.getElementById("quickVehicleError").style.display = "none";
   renderQuickExistingVehicles(transporterId);
   openModal("quickVehicleModal");
-  setTimeout(function(){ document.getElementById("quickVehicleName").focus(); }, 50);
+  setTimeout(function(){ document.getElementById("quickVehicleNumber").focus(); }, 50);
 }
 document.getElementById("quickVehicleForm").addEventListener("submit", function(e) {
   e.preventDefault();
   var form = e.currentTarget;
   var error = document.getElementById("quickVehicleError");
-  var name = form.querySelector(\'input[name="name"]\').value.trim();
   var number = form.querySelector(\'input[name="registration_number"]\').value.trim();
   var description = form.querySelector(\'input[name="description"]\').value.trim();
-  if (!name || !number) {
-    error.textContent = "Vehicle name and number are required.";
+  if (!number) {
+    error.textContent = "Vehicle number is required.";
     error.style.display = "block";
     return;
   }
-  applySelectedVehicle("__new_vehicle__", name + " — " + number, name, number, description);
+  applySelectedVehicle("__new_vehicle__", number, number, description);
   error.style.display = "none";
   closeModal(document.querySelector("#quickVehicleModal .modal-head button"));
   showToast("Vehicle details set for this row.", "success");
@@ -1696,7 +1682,7 @@ function buildGanaSupRowHtml(containerId, transporterSelectId, rowVehLabel) {
   return `<div style="display:grid;grid-template-columns:1.4fr 1.2fr 0.7fr 0.7fr 0.9fr 0.9fr auto;gap:8px;align-items:end">` +
     rowRecordInput +
     `<label><span>Supplier <b style="color:#DC2626">*</b></span><select name="row_supplier_id[]" required>` + ganaSupOpts + `</select></label>` +
-    `<label><span>Vehicle</span><input type="hidden" name="row_vehicle_id[]" value=""><input type="hidden" name="row_pending_vehicle_name[]" value=""><input type="hidden" name="row_pending_vehicle_number[]" value=""><input type="hidden" name="row_pending_vehicle_description[]" value=""><button type="button" class="btn-muted row-veh-btn" style="width:100%;justify-content:center;padding:8px 10px;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" onclick=\'openAddRowGanaVehicle(this, "` + transporterSelectId + `")\'>` + rowVehLabel + `</button></label>` +
+    `<label><span>Vehicle</span><input type="hidden" name="row_vehicle_id[]" value=""><input type="hidden" name="row_pending_vehicle_number[]" value=""><input type="hidden" name="row_pending_vehicle_description[]" value=""><button type="button" class="btn-muted row-veh-btn" style="width:100%;justify-content:center;padding:8px 10px;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" onclick=\'openAddRowGanaVehicle(this, "` + transporterSelectId + `")\'>` + rowVehLabel + `</button></label>` +
     `<label><span>Mann <b style="color:#DC2626">*</b></span><input type="number" step="0.01" min="0.01" name="row_mann[]" value="0" required oninput=\'` + mannFn + `(this);updateGanaSummaries("` + containerId + `")\'></label>` +
     `<label><span>KG <b style="color:#DC2626">*</b></span><input type="number" step="0.01" min="0.1" name="row_kg[]" value="0" required oninput=\'` + kgFn + `(this);updateGanaSummaries("` + containerId + `")\'></label>` +
     `<label><span>Rate/Mann <b style="color:#DC2626">*</b></span><input type="number" step="0.01" min="0.01" name="row_rate[]" value="0" required oninput=\'updateGanaSummaries("` + containerId + `")\'></label>` +
@@ -1849,7 +1835,7 @@ function addGanaEditSupRow(data, parentPurchase) {
   d.className = "gana-sup-row";
   d.style.cssText = "background:var(--muted-surface);padding:10px;border-radius:10px;border:1px solid var(--border)";
   var rowVeh = data.vehicle_id ? (ganaVehicles[data.vehicle_id] || null) : null;
-  var rowVehLabel = rowVeh ? ((rowVeh.name || "Vehicle") + (rowVeh.registration_number ? " — " + rowVeh.registration_number : "")) : "+ Add Vehicle";
+  var rowVehLabel = rowVeh ? (rowVeh.registration_number || "No Number") : "+ Add Vehicle";
   d.innerHTML = buildGanaSupRowHtml("ganaEditSupRows", "gpe_transporter_id", rowVehLabel);
   document.getElementById("ganaEditSupRows").appendChild(d);
   d.querySelector(\'input[name="row_record_id[]"]\').value = data.id || "";

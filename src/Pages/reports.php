@@ -94,7 +94,7 @@ function handleReportsRoute(string $route): bool
                 setFlash('Payment cannot exceed vehicle balance of Rs. ' . number_format($vehicleBalance, 2) . '.', 'error');
             } else {
                 $transporter = CsvStore::find('transporters', $transporterId);
-                $partyName = (($transporter['name'] ?? 'Transporter') . ' - ' . (($vehicle['registration_number'] ?? '') ?: ($vehicle['name'] ?? 'Vehicle')));
+                $partyName = (($transporter['name'] ?? 'Transporter') . ' - ' . (($vehicle['registration_number'] ?? '') ?: 'Vehicle'));
                 CsvStore::insert('payments', [
                     'party_type' => 'vehicle',
                     'party_id' => $vehicleId,
@@ -297,22 +297,21 @@ function handleReportsRoute(string $route): bool
             echo '</tr>';
         }
         echo '</tbody></table></div>';
-        echo '<h4 style="margin-top:16px">Payables (Transporters/Vehicles)</h4><div class="table-wrap"><table><thead><tr><th>Transporter</th><th>Vehicle</th><th>Rent Earned</th><th>Paid</th><th>Balance</th><th>Action</th></tr></thead><tbody>';
+        echo '<h4 style="margin-top:16px">Payables (Transporters/Vehicles)</h4><div class="table-wrap"><table><thead><tr><th>Transporter</th><th>Vehicle Number</th><th>Rent Earned</th><th>Paid</th><th>Balance</th><th>Action</th></tr></thead><tbody>';
         foreach ($transporterStats as $s) {
             foreach (($s['vehicles'] ?? []) as $vehicle) {
                 $vehicleId = (string)($vehicle['id'] ?? '');
                 $rent = (float)($vehicle['rent_total'] ?? 0);
                 $paid = (float)($vehicle['paid_total'] ?? 0);
                 $balance = max(0.0, (float)($vehicle['balance'] ?? 0));
-                $name = trim((string)($vehicle['name'] ?? ''));
                 $number = trim((string)($vehicle['registration_number'] ?? ''));
-                $vehicleLabel = trim($name . ($number !== '' ? ' - ' . $number : ''));
+                $vehicleLabel = $number !== '' ? $number : 'No Number';
                 echo '<tr><td>' . h($s['transporter']['name']) . '</td><td>' . h($vehicleLabel ?: '—') . '</td><td>' . h(money($rent)) . '</td><td>' . h(money($paid)) . '</td><td><strong>' . h(money($balance)) . '</strong></td>';
                 if ($balance > 0.009) {
                     $payJson = h(json_encode([
                         'transporter_id' => (string)$s['transporter']['id'],
                         'vehicle_id' => $vehicleId,
-                        'vehicle_name' => $vehicleLabel,
+                        'vehicle_number' => $vehicleLabel,
                         'balance' => $balance,
                     ], JSON_UNESCAPED_UNICODE));
                     echo '<td><button type="button" class="btn-muted" onclick=\'openReportTransportPay(' . $payJson . ')\'>' . Layout::icon('wallet', 14) . ' Pay</button></td>';
@@ -369,7 +368,7 @@ function openReportTransportPay(data){
   var balance=parseFloat(data.balance||0)||0;
   document.getElementById("reportTransportPayTransporterId").value=data.transporter_id||"";
   document.getElementById("reportTransportPayVehicleId").value=data.vehicle_id||"";
-  document.getElementById("reportTransportPayTitle").textContent="Pay "+(data.vehicle_name||"Vehicle")+" — Balance Rs. "+balance.toLocaleString(undefined,{maximumFractionDigits:2});
+  document.getElementById("reportTransportPayTitle").textContent="Pay vehicle "+(data.vehicle_number||"No Number")+" — Balance Rs. "+balance.toLocaleString(undefined,{maximumFractionDigits:2});
   var amount=document.getElementById("reportTransportPayAmount");
   var payFull=document.getElementById("reportTransportPayFull");
   amount.value="";

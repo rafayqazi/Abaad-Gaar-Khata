@@ -75,7 +75,6 @@ function handleEntityRoute(string $route): bool
             $vid = trim((string)($_POST['vehicle_id'] ?? ''));
             if ($vid !== '') {
                 CsvStore::update('vehicles', $vid, [
-                    'name' => trim((string)($_POST['name'] ?? '')),
                     'registration_number' => trim((string)($_POST['registration_number'] ?? '')),
                     'description' => trim((string)($_POST['description'] ?? '')),
                 ]);
@@ -259,7 +258,7 @@ function handleEntityRoute(string $route): bool
                 $partyType = $vehicle !== null ? 'vehicle' : 'transporter';
                 $partyId = $vehicle !== null ? $vid : $tid;
                 $partyName = $vehicle !== null
-                    ? (($tr['name'] ?? 'Transporter') . ' - ' . ($vehicle['registration_number'] ?: $vehicle['name']))
+                    ? (($tr['name'] ?? 'Transporter') . ' - ' . (($vehicle['registration_number'] ?? '') ?: 'Vehicle'))
                     : ($tr['name'] ?? 'Transporter');
                 $stats = Services::getAllTransporterStats();
                 $balance = max(0.0, (float)($stats[$tid]['balance'] ?? 0));
@@ -598,7 +597,7 @@ function openSupplierPay(data) {
                 echo '<section class="panel" style="margin-bottom:18px"><h3>Transporter Khata (All Vehicles Trips &amp; Payments)</h3><div class="table-wrap"><table><thead><tr><th>Invoice</th><th>Type</th><th>Vehicle</th><th>Party / Note</th><th>Date</th><th>Weight</th><th>Rent / Paid</th><th>Actions</th></tr></thead><tbody>';
                 foreach ($vPur as $p) {
                     $vehicle = $vMap[(string)($p['vehicle_id'] ?? '')] ?? [];
-                    $vn = trim(($vehicle['name'] ?? '') . (($vehicle['registration_number'] ?? '') !== '' ? ' - ' . $vehicle['registration_number'] : ''));
+                    $vn = trim((string)($vehicle['registration_number'] ?? ''));
                     $vn = $vn !== '' ? $vn : '—';
                     echo '<tr><td><strong>' . h($p['invoice_number']) . '</strong></td><td>Wheat Purchase</td><td>' . h($vn) . '</td><td>' . h($sups[(string)$p['supplier_id']]['name'] ?? '—') . '</td><td>' . h($p['purchase_date']) . '</td><td>' . number_format((float)$p['gross_kg'], 0) . ' kg</td><td>' . h(money($p['transport_rent'])) . ' / <strong>' . h(money($p['transport_rent_paid'] ?? 0)) . '</strong></td>';
                     echo '<td class="no-print"><form method="post" data-confirm="Delete this transport trip entry?" style="display:inline"><input type="hidden" name="csrf" value="' . h(csrfToken()) . '"><input type="hidden" name="action" value="delete_ledger_trip"><input type="hidden" name="ledger_id" value="' . h($viewId) . '"><input type="hidden" name="trip_type" value="wheat"><input type="hidden" name="trip_id" value="' . h($p['id']) . '"><button class="btn-icon danger" title="Delete Trip">' . Layout::icon('trash2', 14) . '</button></form></td></tr>';
@@ -607,7 +606,7 @@ function openSupplierPay(data) {
                     $purchaseVehicleRows = $ganaVehicleBreakdowns[(string)($gp['id'] ?? '')] ?? [];
                     foreach ($purchaseVehicleRows as $breakdown) {
                         $vehicle = $vMap[(string)($breakdown['vehicle_id'] ?? '')] ?? [];
-                        $vn = trim(($vehicle['name'] ?? '') . (($vehicle['registration_number'] ?? '') !== '' ? ' - ' . $vehicle['registration_number'] : ''));
+                        $vn = trim((string)($vehicle['registration_number'] ?? ''));
                         $vn = $vn !== '' ? $vn : '—';
                         $gpPaid = (float)($breakdown['transport_rent_paid'] ?? 0);
                         $paidByMillNote = !empty($breakdown['transport_paid_by_mill'])
@@ -625,7 +624,7 @@ function openSupplierPay(data) {
                 foreach ($vPays as $pay) {
                     $payJson = h(json_encode($pay, JSON_UNESCAPED_UNICODE));
                     $payVehicle = (($pay['party_type'] ?? '') === 'vehicle') ? (CsvStore::find('vehicles', (string)($pay['party_id'] ?? '')) ?? []) : [];
-                    $payVehicleText = trim(($payVehicle['name'] ?? '') . (($payVehicle['registration_number'] ?? '') !== '' ? ' - ' . $payVehicle['registration_number'] : ''));
+                    $payVehicleText = trim((string)($payVehicle['registration_number'] ?? ''));
                     echo '<tr><td>Payment</td><td>Cash Out</td><td>' . h($payVehicleText !== '' ? $payVehicleText : '—') . '</td><td>' . h($pay['note']) . '</td><td>' . h($pay['payment_date']) . '</td><td>—</td><td><strong style="color:var(--emerald)">-' . h(money($pay['amount'])) . '</strong></td>';
                     echo '<td class="no-print" style="display:flex;gap:6px"><button type="button" class="btn-icon" title="Edit Payment" onclick=\'openLedgerPaymentEdit(' . $payJson . ', ' . h(json_encode($viewId)) . ')\'>' . Layout::icon('edit', 14) . '</button><form method="post" data-confirm="Delete this transport payment entry?" style="display:inline"><input type="hidden" name="csrf" value="' . h(csrfToken()) . '"><input type="hidden" name="action" value="delete_ledger_payment"><input type="hidden" name="ledger_id" value="' . h($viewId) . '"><input type="hidden" name="payment_id" value="' . h($pay['id']) . '"><button class="btn-icon danger" title="Delete Payment">' . Layout::icon('trash2', 14) . '</button></form></td></tr>';
                 }
@@ -637,9 +636,9 @@ function openSupplierPay(data) {
                 if (empty($activeTVehicles)) {
                     echo '<div class="empty-state">No vehicles are recorded under this transporter yet. Add the vehicle from the Gana Purchase screen.</div>';
                 } else {
-                    echo '<div class="table-wrap"><table><thead><tr><th>Vehicle Name</th><th>Vehicle Number</th><th>Notes</th><th class="no-print">Actions</th></tr></thead><tbody>';
+                    echo '<div class="table-wrap"><table><thead><tr><th>Vehicle Number</th><th>Notes</th><th class="no-print">Actions</th></tr></thead><tbody>';
                     foreach ($activeTVehicles as $tv) {
-                        echo '<tr><td><strong>' . h($tv['name']) . '</strong></td><td><span class="badge gray">' . h($tv['registration_number'] ?: 'No Number') . '</span></td><td>' . h($tv['description'] ?: '—') . '</td>';
+                        echo '<tr><td><span class="badge gray">' . h($tv['registration_number'] ?: 'No Number') . '</span></td><td>' . h($tv['description'] ?: '—') . '</td>';
                         echo '<td class="no-print" style="display:flex;gap:6px">';
                         $tvStats = Services::getAllVehicleStats()[(string)$tv['id']] ?? null;
                         $tvBalance = $tvStats ? (float)$tvStats['balance'] : 0.0;
@@ -655,7 +654,7 @@ function openSupplierPay(data) {
                 echo '<div class="form-grid"><label>Vehicle<select name="vehicle_id" id="transportPayVehicle" required><option value="">Select Vehicle</option>';
                 foreach ($activeTVehicles as $tv) {
                     $vBal = (float)($tv['balance'] ?? 0);
-                    $vLbl = ($tv['registration_number'] ?: $tv['name']) . ($vBal > 0.01 ? ' — Due: ' . money($vBal) : ' — Settled (Rs. 0)');
+                    $vLbl = ($tv['registration_number'] ?: 'No Number') . ($vBal > 0.01 ? ' — Due: ' . money($vBal) : ' — Settled (Rs. 0)');
                     echo '<option value="' . h($tv['id']) . '" data-balance="' . h((string)$vBal) . '"' . ($vBal <= 0.01 ? ' disabled' : '') . '>' . h($vLbl) . '</option>';
                 }
                 echo '</select></label><label>Amount (Rs.)<input type="number" step="0.01" min="0.01" name="amount" id="transportPayAmount" disabled required></label></div>';
@@ -676,7 +675,7 @@ function openTransportPay(data){
       var opt=document.createElement("option");
       opt.value=v.id||"";
       opt.setAttribute("data-balance", String(vBal));
-      var label=(v.registration_number||v.name||"Vehicle")+(vBal>0.01?" — Due: Rs. "+vBal.toLocaleString(undefined,{maximumFractionDigits:0}):" — Settled (Rs. 0)");
+      var label=(v.registration_number||"No Number")+(vBal>0.01?" — Due: Rs. "+vBal.toLocaleString(undefined,{maximumFractionDigits:0}):" — Settled (Rs. 0)");
       opt.textContent=label;
       if(vBal<=0.01) opt.disabled=true;
       sel.appendChild(opt);
@@ -917,7 +916,7 @@ function openTransportPay(data) {
     var option = document.createElement("option");
     option.value = vehicle.id || "";
     option.setAttribute("data-balance", String(vBal));
-    option.textContent = (vehicle.registration_number || vehicle.name || "Vehicle") + (vBal > 0.01 ? " — Due: Rs. " + vBal.toLocaleString(undefined, {maximumFractionDigits: 0}) : " — Settled (Rs. 0)");
+    option.textContent = (vehicle.registration_number || "No Number") + (vBal > 0.01 ? " — Due: Rs. " + vBal.toLocaleString(undefined, {maximumFractionDigits: 0}) : " — Settled (Rs. 0)");
     if (vBal <= 0.01) option.disabled = true;
     vehicleSelect.appendChild(option);
   });
