@@ -160,10 +160,17 @@ final class Layout
 
     public static function printFooter(): string
     {
+        $settings = appSettings();
+        $companyName = trim((string)($settings['company_name'] ?? '')) ?: APP_TITLE;
+        $businessDetails = array_filter([
+            trim((string)($settings['address'] ?? '')),
+            trim((string)($settings['phone'] ?? '')),
+        ]);
+
         return '<footer class="print-footer">'
             . '<div class="print-footer-line"></div>'
-            . '<div><strong>Developed by Abdul Rafay Qazi</strong></div>'
-            . '<div>WP: 03710273699 &nbsp;|&nbsp; 03000358189</div>'
+            . '<div><strong>' . h($companyName) . '</strong> · ' . h(storeLabel('Ganna Store ERP', 'Cotton Store ERP')) . '</div>'
+            . (!empty($businessDetails) ? '<div>' . h(implode(' · ', $businessDetails)) . '</div>' : '')
             . '</footer>';
     }
 

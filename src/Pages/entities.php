@@ -377,6 +377,36 @@ function handleEntityRoute(string $route): bool
         if ($viewRec) {
             $subInfo = trim(($viewRec['phone'] ?? '') . ($viewRec['registration_number'] ?? '' ? ' • ' . $viewRec['registration_number'] : '') . ($viewRec['designation'] ?? '' ? ' • ' . $viewRec['designation'] : '') . ($viewRec['address'] ?? '' ? ' • ' . $viewRec['address'] : ''), ' •');
             Layout::start($viewRec['name'] . ' Ledger', $route);
+            if ($table === 'suppliers') {
+                $printBrand = appSettings();
+                $printCompanyName = trim((string)($printBrand['company_name'] ?? '')) ?: APP_TITLE;
+                $printCompanyAddress = trim((string)($printBrand['address'] ?? ''));
+                $printCompanyPhone = trim((string)($printBrand['phone'] ?? ''));
+                echo '<style>
+.supplier-ledger-print-brand{display:none}
+@media print{
+  @page{size:A4 portrait;margin:0}
+  html,body{margin:0!important}
+  .main-content{padding:10mm 8mm 12mm!important}
+  .supplier-ledger-print-brand{display:flex!important;align-items:center;gap:12px;margin:0 0 12px;padding:0 0 10px;border-bottom:2px solid #0a4d2e;color:#1f2937}
+  .supplier-ledger-print-brand img{max-width:60px;max-height:48px;object-fit:contain}
+  .supplier-ledger-print-brand strong{display:block;color:#0a4d2e;font-size:16pt}
+  .supplier-ledger-print-brand span{display:block;margin-top:3px;color:#475569;font-size:9pt}
+}
+</style>';
+                echo '<div class="supplier-ledger-print-brand">';
+                if (!empty($printBrand['company_logo'])) {
+                    echo '<img src="' . h($printBrand['company_logo']) . '" alt="">';
+                }
+                echo '<div><strong>' . h($printCompanyName) . '</strong><span>' . h(storeLabel('Ganna Store ERP', 'Cotton Store ERP'));
+                if ($printCompanyAddress !== '') {
+                    echo ' &nbsp;·&nbsp; ' . h($printCompanyAddress);
+                }
+                if ($printCompanyPhone !== '') {
+                    echo ' &nbsp;·&nbsp; ' . h($printCompanyPhone);
+                }
+                echo '</span></div></div>';
+            }
             $ledgerActions = '<a href="' . h($slug) . '" class="btn-muted">← Back to ' . h($cfg['title']) . '</a><button type="button" class="btn-primary" onclick="window.print()">' . Layout::icon('printer', 16) . ' Print Ledger</button>';
             if ($table === 'transporters') {
                 $ledgerTransportStats = Services::getAllTransporterStats()[$viewId] ?? ['balance' => 0, 'vehicles' => []];
