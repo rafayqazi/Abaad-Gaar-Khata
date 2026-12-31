@@ -1052,6 +1052,7 @@ dialog.confirm-modal { width: min(410px, calc(100% - 28px)); padding: 26px; text
 }
 
 .print-footer { display: none; }
+.app-print-header { display: none; }
 
 @media print {
   @page { size: A4 portrait; margin: 10mm 8mm 12mm; }
@@ -1060,9 +1061,13 @@ dialog.confirm-modal { width: min(410px, calc(100% - 28px)); padding: 26px; text
   .sidebar, .topbar, .mobile-bottom-nav, .software-footer, .no-print, .period-bar, .toolbar, .page-actions, .toast-stack { display: none !important; }
   .app { margin-left: 0 !important; width: 100% !important; }
   .main-content { padding: 0 !important; max-width: none !important; }
-  .page-header { margin: 0 0 10px !important; padding: 10px 12px !important; border: 1px solid #d1d5db !important; border-radius: 6px !important; background: #f8fafc !important; }
-  .page-header h1 { color: #0A4D2E !important; font-size: 18pt !important; }
-  .page-header p { font-size: 9pt !important; }
+  .app-print-header { display: flex !important; align-items: center; gap: 12px; margin: 0 0 12px; padding: 12px 16px; border-radius: 9px; background: linear-gradient(120deg,#084b35,#0b7655) !important; color: #fff !important; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+  .app-print-logo { max-width: 52px; max-height: 42px; object-fit: contain; padding: 3px; border-radius: 5px; background: #fff; }
+  .app-print-brand-text strong { display: block; font-size: 15pt; font-weight: 800; line-height: 1.2; }
+  .app-print-brand-text span,.app-print-brand-text small { display: block; margin-top: 3px; color: #e0f2e9 !important; font-size: 8pt; }
+  .page-heading { align-items: center; margin: 0 0 12px !important; padding: 11px 14px !important; border: 1px solid #cfe3d8 !important; border-left: 5px solid #0a4d2e !important; border-radius: 7px !important; background: #edf7f2 !important; break-after: avoid; page-break-after: avoid; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+  .page-heading h1 { color: #0A4D2E !important; font-size: 17pt !important; font-weight: 800 !important; }
+  .page-heading p { margin: 2px 0 0 !important; color: #4b6358 !important; font-size: 8.5pt !important; }
   .panel, .table-wrap, .kpi-card { box-shadow: none !important; break-inside: avoid; }
   .panel { border: 1px solid #d1d5db !important; border-radius: 6px !important; margin-bottom: 8px !important; padding: 10px !important; }
   .kpi-grid { grid-template-columns: repeat(4, 1fr) !important; gap: 6px !important; margin-bottom: 8px !important; }

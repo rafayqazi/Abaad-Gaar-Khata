@@ -91,7 +91,7 @@ final class Layout
         echo '<title>' . h($title) . ' - ' . h($companyName) . '</title>';
         $favicon = !empty($settings['company_logo']) ? $settings['company_logo'] : 'assets/favicon.svg';
         echo '<link rel="icon" href="' . h($favicon) . '">';
-        echo '<link rel="stylesheet" href="assets/style.php?v=11">';
+        echo '<link rel="stylesheet" href="assets/style.php?v=12">';
         echo '</head><body class="' . (isCottonStore() ? 'store-cotton' : 'store-gana') . '">';
         echo '<script>if(localStorage.getItem("sidebarCollapsed")==="1"&&window.innerWidth>900)document.body.classList.add("sidebar-collapsed");</script>';
 
@@ -151,6 +151,20 @@ final class Layout
         echo '</div></header>';
 
         echo '<main class="main-content">';
+        if ($active !== '/reports') {
+            $companyAddress = trim((string)($settings['address'] ?? ''));
+            $companyLogo = trim((string)($settings['company_logo'] ?? ''));
+            echo '<div class="app-print-header">';
+            if ($companyLogo !== '') {
+                echo '<img class="app-print-logo" src="' . h($companyLogo) . '" alt="">';
+            }
+            echo '<div class="app-print-brand-text"><strong>' . h($companyName) . '</strong><span>' . h(storeLabel('Ganna Store ERP', 'Cotton Store ERP')) . '</span>';
+            $printContact = array_filter([$companyAddress, $phone], fn($value) => $value !== '');
+            if (!empty($printContact)) {
+                echo '<small>' . h(implode(' · ', $printContact)) . '</small>';
+            }
+            echo '</div></div>';
+        }
         echo '<div class="toast-stack" id="toastStack"></div>';
         if ($flash) {
             $type = $flash['type'] === 'error' ? 'error' : 'success';
