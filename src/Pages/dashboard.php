@@ -24,9 +24,9 @@ function handleDashboardRoute(): void
     echo '</div></div></section>';
 
     $kpis = [
-        ['Purchase', money($data['purchase_total']), 'Selected period', 'shopping-cart', '', 'purchases'],
+        ['Purchase', money($data['purchase_total']), 'Selected period', 'shopping-cart', '', 'reports?tab=purchases'],
         ['Sales', money($data['sales_total']), 'Selected period', 'shopping-bag', '', 'gana-sale'],
-        ['Final Stock', formatMannKg($data['final_stock_kg']), number_format($data['final_stock_kg'], 0) . ' KG in inventory', 'package', '', 'gana-inventory'],
+        ['Final Stock', formatMannKg($data['final_stock_kg']), number_format($data['final_stock_kg'], 0) . ' KG in inventory', 'package', '', 'flour-inventory'],
         ['Net Profit', money($data['net_profit']), 'Sales - Purchases - Expenses', 'trending-up', $data['net_profit'] < 0 ? 'red' : '', 'reports?tab=daily'],
         ['Cash In', money($data['cash_in']), 'Inflow in period', 'arrow-down-left', '', 'cash-flow'],
         ['Cash Out', money($data['cash_out']), 'Outflow in period', 'arrow-up-right', 'gold', 'cash-flow'],

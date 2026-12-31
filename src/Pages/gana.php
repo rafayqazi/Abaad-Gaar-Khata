@@ -1337,7 +1337,7 @@ function openMillEdit(m){document.getElementById("millModalTitle").textContent="
 
         echo '<div class="kpi-grid">';
         echo '<a class="kpi-card clickable" href="gana-purchase"><div><span>Invoices</span><strong>' . count($list) . '</strong></div><div class="kpi-icon">' . Layout::icon('wheat', 20) . '</div></a>';
-        echo '<a class="kpi-card clickable" href="gana-inventory"><div><span>Total Quantity</span><strong>' . h(formatMannKg($totKg)) . '</strong></div><div class="kpi-icon">' . Layout::icon('package', 20) . '</div></a>';
+        echo '<div class="kpi-card"><div><span>Total Quantity</span><strong>' . h(formatMannKg($totKg)) . '</strong></div><div class="kpi-icon">' . Layout::icon('package', 20) . '</div></div>';
         echo '<a class="kpi-card clickable" href="gana-sale"><div><span>Mill Sales / Total Bill</span><strong>' . h(money($totMillSale)) . '</strong><small>Supplier Bills: ' . h(money($totAmt)) . '</small></div><div class="kpi-icon">' . Layout::icon('dollar-sign', 20) . '</div></a>';
         echo '<a class="kpi-card clickable" href="cash-flow"><div><span>Payments</span><strong>' . h(money($totPaid)) . '</strong></div><div class="kpi-icon gold">' . Layout::icon('wallet', 20) . '</div></a>';
         echo '<div class="kpi-card clickable" role="button" tabindex="0" onclick="openModal(\'transporterDueModal\')" title="Click to view due transporters"><div><span>Transporter Payable</span><strong>' . h(money($totTransportPayable)) . '</strong><small>Rent: ' . h(money($totTransportRent)) . ' • Paid: ' . h(money($totTransportPaid)) . '</small></div><div class="kpi-icon gold">' . Layout::icon('truck', 20) . '</div></div>';

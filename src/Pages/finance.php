@@ -7,9 +7,6 @@ function handleFinanceRoutes(string $route): bool
         redirect('cash-flow');
         return true;
     }
-    if ($route === '/cash-flow') {
-        return false;
-    }
     if ($route === '/receivable-payable') {
         if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             verifyCsrf();
@@ -70,13 +67,13 @@ function handleFinanceRoutes(string $route): bool
         echo Layout::periodBar('/receivable-payable', $range);
 
         echo '<div class="kpi-grid">';
-        echo '<a class="kpi-card clickable" href="customers"><div><span>Receivable</span><strong>' . h(money($totRec)) . '</strong><small>' . count($receivables) . ' customers</small></div><div class="kpi-icon">' . Layout::icon('arrow-down-left', 20) . '</div></a>';
+        echo '<a class="kpi-card clickable" href="receivable-payable#customer-receivables"><div><span>Receivable</span><strong>' . h(money($totRec)) . '</strong><small>' . count($receivables) . ' customers</small></div><div class="kpi-icon">' . Layout::icon('arrow-down-left', 20) . '</div></a>';
         echo '<a class="kpi-card clickable" href="suppliers"><div><span>Payable</span><strong>' . h(money($totPay)) . '</strong><small>' . (count($payables) + count($vehPayables)) . ' suppliers &amp; vehicles</small></div><div class="kpi-icon gold">' . Layout::icon('arrow-up-right', 20) . '</div></a>';
         echo '<a class="kpi-card clickable" href="reports?tab=recpay"><div><span>Net Position</span><strong>' . h(money($totRec - $totPay)) . '</strong><small>Receivable - Payable</small></div><div class="kpi-icon">' . Layout::icon('arrow-left-right', 20) . '</div></a>';
         echo '</div>';
 
         echo '<div class="card-grid">';
-        echo '<section class="panel"><h3>Customer Receivables</h3>';
+        echo '<section class="panel" id="customer-receivables"><h3>Customer Receivables</h3>';
         if (empty($receivables)) {
             echo '<div class="empty-state">No outstanding customer balances.</div>';
         } else {
