@@ -891,8 +891,18 @@ function openMillEdit(m){document.getElementById("millModalTitle").textContent="
                     $millRate = max(0.0, (float)($millRates[$i] ?? 0));
                     $rowByMill = (($rowPaidByMills[$i] ?? '0') === '1');
                     if (!$rowByMill) $allPaidByMill = false;
-                    $rowRentPerMann = max(0.0, (float)($rowRentPerManns[$i] ?? 0));
-                    $rowMinWeightMann = max(0.0, (float)($rowMinWeightManns[$i] ?? 0));
+                    $rowRentPerMannInput = trim((string)($rowRentPerManns[$i] ?? ''));
+                    if ($rowRentPerMannInput === '' || !is_numeric($rowRentPerMannInput) || (float)$rowRentPerMannInput <= 0) {
+                        setFlash('Row ' . ($i + 1) . ': Transport Rate (Per Mann) is required and must be greater than zero.', 'error');
+                        redirect('gana-purchase');
+                    }
+                    $rowRentPerMann = (float)$rowRentPerMannInput;
+                    $rowMinWeightInput = trim((string)($rowMinWeightManns[$i] ?? ''));
+                    if ($rowMinWeightInput === '' || !is_numeric($rowMinWeightInput) || (float)$rowMinWeightInput < 0) {
+                        setFlash('Row ' . ($i + 1) . ': Minimum Vehicle Weight (Mann) is required and cannot be negative.', 'error');
+                        redirect('gana-purchase');
+                    }
+                    $rowMinWeightMann = (float)$rowMinWeightInput;
                     $transportAmounts = Services::calculateGanaTransportAmounts(
                         $nkg,
                         $rowRentPerMann,
@@ -1174,8 +1184,18 @@ function openMillEdit(m){document.getElementById("millModalTitle").textContent="
                 $millRate = max(0.0, (float)($millRates[$i] ?? 0));
                 $rowByMill = (($rowPaidByMills[$i] ?? '0') === '1');
                 if (!$rowByMill) $allPaidByMill = false;
-                $rowRentPerMann = max(0.0, (float)($rowRentPerManns[$i] ?? 0));
-                $rowMinWeightMann = max(0.0, (float)($rowMinWeightManns[$i] ?? 0));
+                $rowRentPerMannInput = trim((string)($rowRentPerManns[$i] ?? ''));
+                if ($rowRentPerMannInput === '' || !is_numeric($rowRentPerMannInput) || (float)$rowRentPerMannInput <= 0) {
+                    setFlash('Row ' . ($i + 1) . ': Transport Rate (Per Mann) is required and must be greater than zero.', 'error');
+                    redirect('gana-purchase');
+                }
+                $rowRentPerMann = (float)$rowRentPerMannInput;
+                $rowMinWeightInput = trim((string)($rowMinWeightManns[$i] ?? ''));
+                if ($rowMinWeightInput === '' || !is_numeric($rowMinWeightInput) || (float)$rowMinWeightInput < 0) {
+                    setFlash('Row ' . ($i + 1) . ': Minimum Vehicle Weight (Mann) is required and cannot be negative.', 'error');
+                    redirect('gana-purchase');
+                }
+                $rowMinWeightMann = (float)$rowMinWeightInput;
                 $transportAmounts = Services::calculateGanaTransportAmounts(
                     $nkg,
                     $rowRentPerMann,
@@ -1747,8 +1767,8 @@ function buildGanaSupRowHtml(containerId, transporterSelectId, rowVehLabel) {
     `<button type="button" class="btn-icon danger" onclick=\'this.closest(".gana-sup-row").remove();updateGanaSummaries("` + containerId + `")\'>×</button>` +
     `</div>` +
     `<div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:8px;padding-top:8px;border-top:1px dashed var(--border)">` +
-    `<label style="width:125px;flex:0 0 auto"><span style="font-size:11.5px">Transport Rate (Per Mann)</span><input type="hidden" name="row_transport_rent_per_mann[]" value="0"><input type="number" step="0.01" min="0" class="row-rent-pm" value="0" style="padding:6px 10px;font-size:13px" oninput=\'updateGanaSummaries("` + containerId + `")\'></label>` +
-    `<label style="width:165px;flex:0 0 auto"><span style="font-size:11.5px">Minimum Vehicle Weight (Mann)</span><input type="number" step="0.01" min="0" name="row_transport_min_weight_mann[]" class="row-min-weight" value="0" style="padding:6px 10px;font-size:13px" oninput=\'updateGanaSummaries("` + containerId + `")\'></label>` +
+    `<label style="width:125px;flex:0 0 auto"><span style="font-size:11.5px">Transport Rate (Per Mann) <b style="color:#DC2626">*</b></span><input type="hidden" name="row_transport_rent_per_mann[]" value="0"><input type="number" step="0.01" min="0.01" class="row-rent-pm" value="" required style="padding:6px 10px;font-size:13px" oninput=\'updateGanaSummaries("` + containerId + `")\'></label>` +
+    `<label style="width:165px;flex:0 0 auto"><span style="font-size:11.5px">Minimum Vehicle Weight (Mann) <b style="color:#DC2626">*</b></span><input type="number" step="0.01" min="0" name="row_transport_min_weight_mann[]" class="row-min-weight" value="0" required style="padding:6px 10px;font-size:13px" oninput=\'updateGanaSummaries("` + containerId + `")\'></label>` +
     `<label style="width:260px;flex:1 1 260px"><span class="row-paid-label" style="font-size:11.5px">Transport Rent Total: Rs. 0</span><input type="hidden" name="row_transport_rent_paid[]" value="0"><input type="number" step="0.01" min="0" class="row-rent-paid" value="0" disabled style="padding:6px 10px;font-size:13px" oninput=\'updateGanaSummaries("` + containerId + `")\'><small class="row-rent-breakdown" style="display:block;font-size:10.5px;line-height:1.35;margin-top:3px"></small></label>` +
     millReceivedField +
     `<small class="row-full-wrap" style="display:inline-flex;align-items:center;gap:6px;padding-top:16px;font-size:12px;font-weight:600;cursor:pointer;white-space:nowrap"><input type="checkbox" class="row-rent-full" onchange=\'updateGanaSummaries("` + containerId + `")\' style="width:auto;margin:0"> Pay My Share in Full</small>` +
@@ -1924,11 +1944,11 @@ function addGanaEditSupRow(data, parentPurchase) {
   d.querySelector(\'select[name="row_supplier_id[]"]\').value = data.supplier_id || "";
   d.querySelector(\'input[name="row_vehicle_id[]"]\').value = data.vehicle_id || "";
   var byMill = (data.transport_paid_by_mill !== undefined && data.transport_paid_by_mill !== "") ? data.transport_paid_by_mill : (parentPurchase.transport_paid_by_mill || "0");
-  var rentPm = (data.transport_rent_per_mann !== undefined && data.transport_rent_per_mann !== "") ? data.transport_rent_per_mann : (parentPurchase.transport_rent_per_mann || "0");
+  var rentPm = (data.transport_rent_per_mann !== undefined && data.transport_rent_per_mann !== "") ? data.transport_rent_per_mann : (parentPurchase.transport_rent_per_mann || "");
   var minWeightMann = data.transport_min_weight_mann || "0";
   var rentPd = (data.transport_rent_paid !== undefined && data.transport_rent_paid !== "") ? data.transport_rent_paid : "0";
   d.querySelector(\'input[name="row_transport_paid_by_mill[]"]\').value = byMill === "1" ? "1" : "0";
-  d.querySelector(".row-rent-pm").value = rentPm || "0";
+  d.querySelector(".row-rent-pm").value = rentPm;
   d.querySelector(".row-min-weight").value = minWeightMann;
   d.querySelector(".row-rent-paid").value = rentPd || "0";
   d.querySelector(\'input[name="row_kg[]"]\').value = data.gross_kg || "0";

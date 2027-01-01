@@ -151,6 +151,8 @@ When a new table is needed:
 - POS sales: quantity deductions and inventory movements must remain aligned.
 - Gana workflows: purchase, supplier allocation, paid/remaining balances, sale allocation, and inventory deductions must stay synchronized.
 - Gana transport rent must be linked to the exact Gana purchase: `gana_purchases.transport_rent_paid`, `gana_mill_entries.transport_rent_paid_share`, and transporter/vehicle payments must agree.
+- Every Gana purchase supplier row requires a positive Transport Rate (Per Mann), whether the supplier or mill pays; enforce it in both the form and server-side create/edit validation.
+- Every Gana purchase supplier row also requires Minimum Vehicle Weight (Mann); zero is allowed, negative or missing values are rejected in both form and server-side create/edit validation.
 - Editing or deleting a Gana purchase must not create duplicate transport payments. Reuse existing payments for the same purchase and reconcile all linked mill/transport rows.
 - Supplier and transporter payments must update `payments`, `cash_transactions`, and the corresponding payable balances together.
 - Supplier pages and ledgers support payable settlement with `pay_supplier`; vehicles/transporter payments support payable settlement with `pay_transporter` or `pay_vehicle`.
