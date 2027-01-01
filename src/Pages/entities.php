@@ -380,14 +380,16 @@ function handleEntityRoute(string $route): bool
             if ($table === 'suppliers') {
                 echo '<style>
 .supplier-ledger-table-wrap{width:100%;max-width:none;margin:0}
-.supplier-ledger-table{width:100%!important;min-width:900px;table-layout:fixed}
+.supplier-ledger-table{width:100%!important;min-width:1200px;table-layout:fixed}
 .supplier-ledger-table th,.supplier-ledger-table td{padding:9px 10px;white-space:nowrap}
-.supplier-ledger-table th:nth-child(1){width:14%}
-.supplier-ledger-table th:nth-child(2){width:20%}
-.supplier-ledger-table th:nth-child(3){width:16%}
-.supplier-ledger-table th:nth-child(4){width:20%}
-.supplier-ledger-table th:nth-child(5){width:15%}
-.supplier-ledger-table th:nth-child(6){width:15%}
+.supplier-ledger-table th:nth-child(1){width:9%}
+.supplier-ledger-table th:nth-child(2){width:11%}
+.supplier-ledger-table th:nth-child(3){width:13%}
+.supplier-ledger-table th:nth-child(4){width:10%}
+.supplier-ledger-table th:nth-child(5){width:22%}
+.supplier-ledger-table th:nth-child(6){width:19%}
+.supplier-ledger-table th:nth-child(7){width:8%}
+.supplier-ledger-table th:nth-child(8){width:8%}
 @media print{
   .supplier-ledger-table-wrap{width:100%;max-width:none}
   .supplier-ledger-table{width:100%!important;min-width:0}
@@ -475,6 +477,7 @@ function openSupplierPay(data) {
                 $gRows = array_filter(CsvStore::read('gana_purchase_suppliers'), fn($g) => (string)($g['supplier_id'] ?? '') === $viewId);
                 $supplierPurchaseIds = array_fill_keys(array_map(fn($p) => (string)$p['id'], $pRows), true);
                 $purchaseItemsByInvoice = [];
+                $ledgerVehicles = Services::indexBy(CsvStore::read('vehicles'));
                 foreach (CsvStore::read('purchase_items') as $purchaseItem) {
                     $purchaseId = (string)($purchaseItem['purchase_id'] ?? '');
                     if (isset($supplierPurchaseIds[$purchaseId])) {
@@ -482,6 +485,7 @@ function openSupplierPay(data) {
                     }
                 }
                 $gpMap = Services::indexBy(CsvStore::read('gana_purchases'));
+                $focusGanaSupplierRowId = trim((string)($_GET['focus_gana_supplier_row'] ?? ''));
                 $payRows = array_filter(CsvStore::read('payments'), fn($pay) => ($pay['party_type'] ?? '') === 'supplier' && (string)($pay['party_id'] ?? '') === $viewId);
                 $ledgerTimestamp = static function (array $record, string $fallback): int {
                     $value = trim((string)($record['created_at'] ?? ''));
@@ -525,7 +529,7 @@ function openSupplierPay(data) {
                 echo '<div class="kpi-card"><div><span>Net Payable Balance</span><strong>' . h(money($st['balance'])) . '</strong></div><div class="kpi-icon gold">' . Layout::icon('dollar-sign', 20) . '</div></div>';
                 echo '</div>';
 
-                echo '<section class="panel"><h3>Ledger Entries</h3><div class="table-wrap supplier-ledger-table-wrap"><table class="supplier-ledger-table"><thead><tr><th>Date</th><th>Mann</th><th>Rate/Mann</th><th>Payable</th><th>Paid</th><th class="no-print">Actions</th></tr></thead><tbody>';
+                echo '<section class="panel"><h3>Ledger Entries</h3><div class="table-wrap supplier-ledger-table-wrap"><table class="supplier-ledger-table"><thead><tr><th>Date</th><th>Vehicle Number</th><th>Mann</th><th>Rate/Mann</th><th>Transporter Rent</th><th>Payable</th><th>Paid</th><th class="no-print">Actions</th></tr></thead><tbody>';
                 foreach ($ledgerEntries as $ledgerEntry) {
                     if ($ledgerEntry['kind'] === 'wheat') {
                         $p = $ledgerEntry['record'];
@@ -537,7 +541,17 @@ function openSupplierPay(data) {
                             $weightedRate += $itemMann * (float)($purchaseItem['rate_per_mann'] ?? 0);
                         }
                         $ratePerMann = $grossMann > 0 ? $weightedRate / $grossMann : null;
-                        echo '<tr><td>' . h($p['purchase_date']) . '</td><td>' . h(formatMannKg((float)$p['net_kg'])) . '</td><td>' . ($ratePerMann !== null ? h(money($ratePerMann)) : '—') . '</td><td>' . h(money($p['net_payable'])) . '</td><td>' . h(money($p['paid_amount'])) . '</td>';
+                        $vehicle = $ledgerVehicles[(string)($p['vehicle_id'] ?? '')] ?? [];
+                        $vehicleNumber = trim((string)($vehicle['registration_number'] ?? ''));
+                        $transportRent = (float)($p['transport_rent'] ?? 0);
+                        $transportRentPaid = (float)($p['transport_rent_paid'] ?? 0);
+                        $transportRentCell = $transportRent > 0.009
+                            ? '<strong style="display:block;white-space:normal">Rent: ' . h(money($transportRent)) . '</strong>'
+                                . ($transportRentPaid + 0.009 >= $transportRent
+                                    ? '<span style="display:block;white-space:normal;color:#047857;font-size:12px">&#10003; Paid</span>'
+                                    : '<span style="display:block;white-space:normal;font-size:12px">Paid: ' . h(money($transportRentPaid)) . ' · Due: ' . h(money(max(0.0, $transportRent - $transportRentPaid))) . '</span>')
+                            : '—';
+                        echo '<tr><td>' . h($p['purchase_date']) . '</td><td>' . h($vehicleNumber !== '' ? $vehicleNumber : '—') . '</td><td>' . h(formatMannKg((float)$p['net_kg'])) . '</td><td>' . ($ratePerMann !== null ? h(money($ratePerMann)) : '—') . '</td><td>' . $transportRentCell . '</td><td>' . h(money($p['net_payable'])) . '</td><td>' . h(money($p['paid_amount'])) . '</td>';
                         echo '<td class="no-print"><form method="post" data-confirm="Delete this ledger purchase entry?" style="display:inline"><input type="hidden" name="csrf" value="' . h(csrfToken()) . '"><input type="hidden" name="action" value="delete_ledger_trip"><input type="hidden" name="ledger_id" value="' . h($viewId) . '"><input type="hidden" name="trip_type" value="wheat"><input type="hidden" name="trip_id" value="' . h($p['id']) . '"><button class="btn-icon danger" title="Delete Purchase">' . Layout::icon('trash2', 14) . '</button></form></td></tr>';
                     } elseif ($ledgerEntry['kind'] === 'gana') {
                         $g = $ledgerEntry['record'];
@@ -546,21 +560,57 @@ function openSupplierPay(data) {
                         if ($focusVehicleId === '') {
                             $focusVehicleId = (string)($gp['vehicle_id'] ?? '');
                         }
+                        $vehicle = $ledgerVehicles[$focusVehicleId] ?? [];
+                        $vehicleNumber = trim((string)($vehicle['registration_number'] ?? ''));
                         $ganaPurchaseHref = 'gana-purchase?' . http_build_query([
                             'focus_purchase' => (string)($g['gana_purchase_id'] ?? ''),
                             'focus_vehicle' => $focusVehicleId,
                             'focus_supplier_row' => (string)($g['id'] ?? ''),
                         ]);
-                        echo '<tr><td>' . h($gp['purchase_date'] ?? '') . '</td><td>' . h(formatMannKg((float)$g['net_kg'])) . '</td><td>' . h(money($g['rate_per_mann'] ?? 0)) . '</td><td>' . h(money($g['amount'])) . '</td><td>' . h(money($g['paid_amount'])) . '</td>';
+                        $transportPaidByMill = (string)($g['transport_paid_by_mill'] ?? $gp['transport_paid_by_mill'] ?? '0') === '1';
+                        $transportAmounts = Services::calculateGanaTransportAmounts(
+                            (float)($g['net_kg'] ?? 0),
+                            (float)($g['transport_rent_per_mann'] ?? 0),
+                            (float)($g['transport_min_weight_mann'] ?? 0),
+                            $transportPaidByMill
+                        );
+                        $payableAmount = (float)($g['amount'] ?? 0);
+                        $originalAmount = round(((float)($g['net_kg'] ?? 0) / KG_PER_MANN) * (float)($g['rate_per_mann'] ?? 0), 2);
+                        $shortfallDeduction = min(
+                            (float)$transportAmounts['supplier_penalty'],
+                            max(0.0, round($originalAmount - $payableAmount, 2))
+                        );
+                        $shortfallMann = (float)$transportAmounts['shortfall_mann'];
+                        $transportRent = (float)$transportAmounts['rent'];
+                        $transportRentCell = '<strong style="display:block;white-space:normal">Rent: ' . h(money($transportRent)) . '</strong>';
+                        if ($transportPaidByMill) {
+                            $transportRentCell .= '<span style="display:block;white-space:normal;color:#047857;font-size:12px">&#10003; Paid by Mill: ' . h(money($transportAmounts['mill_rent'])) . '</span>';
+                        } elseif ((float)($g['transport_rent_paid'] ?? 0) > 0.009) {
+                            $transportRentPaid = (float)$g['transport_rent_paid'];
+                            $transportRentCell .= '<span style="display:block;white-space:normal;font-size:12px">Paid: ' . h(money($transportRentPaid)) . ' · Due: ' . h(money(max(0.0, $transportRent - $transportRentPaid))) . '</span>';
+                        }
+                        if ($shortfallDeduction > 0.009) {
+                            $transportRentCell .= '<span style="display:block;white-space:normal;color:#b91c1c;font-size:12px">Shortfall: ' . h(money($shortfallDeduction)) . ' (' . h(number_format($shortfallMann, 3)) . ' Mann)</span>';
+                        }
+                        $payableCell = h(money($payableAmount));
+                        if ($shortfallDeduction > 0.009) {
+                            $payableCell = '<span style="display:block;white-space:normal;font-size:12px">Original: ' . h(money($originalAmount)) . '</span>'
+                                . '<span style="display:block;white-space:normal;color:#b91c1c;font-size:12px">− ' . h(money($shortfallDeduction)) . ' shortfall (' . h(number_format($shortfallMann, 3)) . ' Mann)</span>'
+                                . '<strong style="display:block;white-space:normal">Payable: ' . h(money($payableAmount)) . '</strong>';
+                        }
+                        $focusRowAttr = (string)($g['id'] ?? '') === $focusGanaSupplierRowId
+                            ? ' id="supplier-gana-row-' . h($focusGanaSupplierRowId) . '" style="background:#fefce8"'
+                            : '';
+                        echo '<tr' . $focusRowAttr . '><td>' . h($gp['purchase_date'] ?? '') . '</td><td>' . h($vehicleNumber !== '' ? $vehicleNumber : '—') . '</td><td>' . h(formatMannKg((float)$g['net_kg'])) . '</td><td>' . h(money($g['rate_per_mann'] ?? 0)) . '</td><td>' . $transportRentCell . '</td><td>' . $payableCell . '</td><td>' . h(money($g['paid_amount'])) . '</td>';
                         echo '<td class="no-print"><a href="' . h($ganaPurchaseHref) . '" class="btn-icon" title="Open this entry in Gana Purchase">' . Layout::icon('edit', 14) . '</a></td></tr>';
                     } else {
                         $pay = $ledgerEntry['record'];
                         $payJson = h(json_encode($pay, JSON_UNESCAPED_UNICODE));
-                        echo '<tr><td>' . h($pay['payment_date']) . '</td><td>—</td><td>—</td><td>—</td><td><strong>' . h(money($pay['amount'])) . '</strong></td>';
+                        echo '<tr><td>' . h($pay['payment_date']) . '</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td><strong>' . h(money($pay['amount'])) . '</strong></td>';
                         echo '<td class="no-print" style="display:flex;gap:6px"><button type="button" class="btn-icon" title="Edit Payment" onclick=\'openLedgerPaymentEdit(' . $payJson . ', ' . h(json_encode($viewId)) . ')\'>' . Layout::icon('edit', 14) . '</button><form method="post" data-confirm="Delete this payment entry?" style="display:inline"><input type="hidden" name="csrf" value="' . h(csrfToken()) . '"><input type="hidden" name="action" value="delete_ledger_payment"><input type="hidden" name="ledger_id" value="' . h($viewId) . '"><input type="hidden" name="payment_id" value="' . h($pay['id']) . '"><button class="btn-icon danger" title="Delete Payment">' . Layout::icon('trash2', 14) . '</button></form></td></tr>';
                     }
                 }
-                if (empty($pRows) && empty($gRows) && empty($payRows)) echo '<tr><td colspan="6" style="text-align:center;color:var(--muted)">No ledger entries yet.</td></tr>';
+                if (empty($pRows) && empty($gRows) && empty($payRows)) echo '<tr><td colspan="8" style="text-align:center;color:var(--muted)">No ledger entries yet.</td></tr>';
                 echo '</tbody></table></div></section>';
             } elseif ($table === 'customers') {
                 $st = $customerStats[$viewId] ?? ['opening' => 0, 'sales_total' => 0, 'paid_total' => 0, 'balance' => 0];
@@ -639,12 +689,51 @@ function openSupplierPay(data) {
 </style>';
 
                 // Unified Trip & Payment History across all vehicles of this Transporter
-                echo '<section class="panel transporter-ledger-screen" style="margin-bottom:18px"><h3>Transporter Khata (All Vehicles Trips &amp; Payments)</h3><div class="table-wrap"><table><thead><tr><th>Invoice</th><th>Vehicle</th><th>Party / Note</th><th>Date</th><th>Weight</th><th>Rent / Paid</th><th>Actions</th></tr></thead><tbody>';
+                $transporterLedgerSerial = 1;
+                $getAppliedSupplierTransportShortfall = static function (array $breakdown): float {
+                    if (!empty($breakdown['transport_paid_by_mill']) || (float)($breakdown['transport_rent'] ?? 0) <= 0.009) {
+                        return 0.0;
+                    }
+                    $supplierRow = $breakdown['supplier_rows'][0] ?? [];
+                    if (empty($supplierRow)) {
+                        return 0.0;
+                    }
+                    $netKg = (float)($supplierRow['net_kg'] ?? 0);
+                    $supplierAmount = (float)($supplierRow['amount'] ?? 0);
+                    $grossBill = round(($netKg / KG_PER_MANN) * (float)($supplierRow['rate_per_mann'] ?? 0), 2);
+                    $transportAmounts = Services::calculateGanaTransportAmounts(
+                        $netKg,
+                        (float)($supplierRow['transport_rent_per_mann'] ?? 0),
+                        (float)($supplierRow['transport_min_weight_mann'] ?? 0),
+                        false
+                    );
+                    return min(
+                        (float)$transportAmounts['supplier_penalty'],
+                        max(0.0, round($grossBill - $supplierAmount, 2))
+                    );
+                };
+                $getSupplierShortfallLink = static function (array $breakdown, float $shortfall) use ($sups): string {
+                    $supplierRow = $breakdown['supplier_rows'][0] ?? [];
+                    $supplierId = (string)($supplierRow['supplier_id'] ?? '');
+                    $supplierRowId = (string)($supplierRow['id'] ?? '');
+                    $supplier = $sups[$supplierId] ?? null;
+                    $amount = h(money($shortfall));
+                    if ($shortfall <= 0.009 || $supplierId === '' || $supplierRowId === '' || !$supplier) {
+                        return '<span title="Paid by supplier" style="color:#b91c1c;cursor:help">' . $amount . '</span>';
+                    }
+                    $supplierSlug = (string)($supplier['party_type'] ?? 'supplier') === 'farmer' ? 'farmers' : 'suppliers';
+                    $supplierLedgerHref = $supplierSlug . '?' . http_build_query([
+                        'view' => $supplierId,
+                        'focus_gana_supplier_row' => $supplierRowId,
+                    ]);
+                    return '<a href="' . h($supplierLedgerHref) . '" title="Paid by supplier — open this ledger entry" style="color:#b91c1c;text-decoration:underline;cursor:pointer">' . $amount . '</a>';
+                };
+                echo '<section class="panel transporter-ledger-screen" style="margin-bottom:18px"><h3>Transporter Khata (All Vehicles Trips &amp; Payments)</h3><div class="table-wrap"><table><thead><tr><th>#</th><th>Date</th><th>Invoice</th><th>Vehicle</th><th>Party / Note</th><th>Weight</th><th>Rent / Paid</th><th>Actions</th></tr></thead><tbody>';
                 foreach ($vPur as $p) {
                     $vehicle = $vMap[(string)($p['vehicle_id'] ?? '')] ?? [];
                     $vn = trim((string)($vehicle['registration_number'] ?? ''));
                     $vn = $vn !== '' ? $vn : '—';
-                    echo '<tr><td><strong>' . h($p['invoice_number']) . '</strong></td><td>' . h($vn) . '</td><td>' . h($sups[(string)$p['supplier_id']]['name'] ?? '—') . '</td><td>' . h($p['purchase_date']) . '</td><td>' . number_format((float)$p['gross_kg'], 0) . ' kg</td><td>' . h(money($p['transport_rent'])) . ' / <strong>' . h(money($p['transport_rent_paid'] ?? 0)) . '</strong></td>';
+                    echo '<tr><td>' . $transporterLedgerSerial++ . '</td><td>' . h($p['purchase_date']) . '</td><td><strong>' . h($p['invoice_number']) . '</strong></td><td>' . h($vn) . '</td><td>' . h($sups[(string)$p['supplier_id']]['name'] ?? '—') . '</td><td>' . number_format((float)$p['gross_kg'], 0) . ' kg</td><td>' . h(money($p['transport_rent'])) . ' / <strong>' . h(money($p['transport_rent_paid'] ?? 0)) . '</strong></td>';
                     echo '<td class="no-print"><form method="post" data-confirm="Delete this transport trip entry?" style="display:inline"><input type="hidden" name="csrf" value="' . h(csrfToken()) . '"><input type="hidden" name="action" value="delete_ledger_trip"><input type="hidden" name="ledger_id" value="' . h($viewId) . '"><input type="hidden" name="trip_type" value="wheat"><input type="hidden" name="trip_id" value="' . h($p['id']) . '"><button class="btn-icon danger" title="Delete Trip">' . Layout::icon('trash2', 14) . '</button></form></td></tr>';
                 }
                 foreach ($vGana as $gp) {
@@ -657,13 +746,18 @@ function openSupplierPay(data) {
                         $paidByMillNote = !empty($breakdown['transport_paid_by_mill'])
                             ? '<small style="display:block;color:#DC2626;font-weight:700">Paid by mill</small>'
                             : '';
+                        $supplierShortfall = $getAppliedSupplierTransportShortfall($breakdown);
+                        $rentPaidDisplay = '<strong>' . h(money($gpPaid)) . '</strong>';
+                        if ($supplierShortfall > 0.009) {
+                            $rentPaidDisplay .= ' + ' . $getSupplierShortfallLink($breakdown, $supplierShortfall);
+                        }
                         $ganaPurchaseHref = 'gana-purchase?' . http_build_query([
                             'focus_purchase' => (string)($gp['id'] ?? ''),
                             'focus_vehicle' => (string)($breakdown['vehicle_id'] ?? ''),
                             'focus_supplier_row' => (string)($breakdown['supplier_row_id'] ?? ''),
                         ]);
                         $purchaseNote = trim((string)($gp['notes'] ?? ''));
-                        echo '<tr><td><strong>' . h($gp['invoice_number']) . '</strong></td><td>' . h($vn) . '</td><td>' . h($purchaseNote !== '' ? $purchaseNote : '—') . '</td><td>' . h($gp['purchase_date']) . '</td><td>' . number_format((float)$breakdown['gross_kg'], 0) . ' kg</td><td>' . h(money($breakdown['transport_rent'] ?? 0)) . ' / <strong>' . h(money($gpPaid)) . '</strong>' . $paidByMillNote . '</td>';
+                        echo '<tr><td>' . $transporterLedgerSerial++ . '</td><td>' . h($gp['purchase_date']) . '</td><td><strong>' . h($gp['invoice_number']) . '</strong></td><td>' . h($vn) . '</td><td>' . h($purchaseNote !== '' ? $purchaseNote : '—') . '</td><td>' . number_format((float)$breakdown['gross_kg'], 0) . ' kg</td><td>' . h(money($breakdown['transport_rent'] ?? 0)) . ' / ' . $rentPaidDisplay . $paidByMillNote . '</td>';
                         echo '<td class="no-print"><a href="' . h($ganaPurchaseHref) . '" class="btn-icon" title="Open this vehicle entry in Gana Purchase">' . Layout::icon('edit', 14) . '</a></td></tr>';
                     }
                 }
@@ -672,18 +766,19 @@ function openSupplierPay(data) {
                     $payVehicle = (($pay['party_type'] ?? '') === 'vehicle') ? (CsvStore::find('vehicles', (string)($pay['party_id'] ?? '')) ?? []) : [];
                     $payVehicleText = trim((string)($payVehicle['registration_number'] ?? ''));
                     $paymentNote = trim((string)($pay['note'] ?? ''));
-                    echo '<tr><td>Payment</td><td>' . h($payVehicleText !== '' ? $payVehicleText : '—') . '</td><td>' . h($paymentNote !== '' ? $paymentNote : '—') . '</td><td>' . h($pay['payment_date']) . '</td><td>—</td><td><strong style="color:var(--emerald)">-' . h(money($pay['amount'])) . '</strong></td>';
+                    echo '<tr><td>' . $transporterLedgerSerial++ . '</td><td>' . h($pay['payment_date']) . '</td><td>Payment</td><td>' . h($payVehicleText !== '' ? $payVehicleText : '—') . '</td><td>' . h($paymentNote !== '' ? $paymentNote : '—') . '</td><td>—</td><td><strong style="color:var(--emerald)">-' . h(money($pay['amount'])) . '</strong></td>';
                     echo '<td class="no-print" style="display:flex;gap:6px"><button type="button" class="btn-icon" title="Edit Payment" onclick=\'openLedgerPaymentEdit(' . $payJson . ', ' . h(json_encode($viewId)) . ')\'>' . Layout::icon('edit', 14) . '</button><form method="post" data-confirm="Delete this transport payment entry?" style="display:inline"><input type="hidden" name="csrf" value="' . h(csrfToken()) . '"><input type="hidden" name="action" value="delete_ledger_payment"><input type="hidden" name="ledger_id" value="' . h($viewId) . '"><input type="hidden" name="payment_id" value="' . h($pay['id']) . '"><button class="btn-icon danger" title="Delete Payment">' . Layout::icon('trash2', 14) . '</button></form></td></tr>';
                 }
-                if (empty($vPur) && empty($vGana) && empty($vPays)) echo '<tr><td colspan="7" style="text-align:center;color:var(--muted)">No trips or payments recorded yet.</td></tr>';
+                if (empty($vPur) && empty($vGana) && empty($vPays)) echo '<tr><td colspan="8" style="text-align:center;color:var(--muted)">No trips or payments recorded yet.</td></tr>';
                 echo '</tbody></table></div></section>';
 
-                echo '<section class="panel transporter-ledger-print"><h3>Transport Trips &amp; Invoices</h3><div class="table-wrap"><table><thead><tr><th>Invoice</th><th>Vehicle</th><th>Party / Note</th><th>Date</th><th>Weight</th><th>Rent / Paid</th></tr></thead><tbody>';
+                $transporterTripSerial = 1;
+                echo '<section class="panel transporter-ledger-print"><h3>Transport Trips &amp; Invoices</h3><div class="table-wrap"><table><thead><tr><th>#</th><th>Date</th><th>Invoice</th><th>Vehicle</th><th>Party / Note</th><th>Weight</th><th>Rent / Paid</th></tr></thead><tbody>';
                 foreach ($vPur as $p) {
                     $vehicle = $vMap[(string)($p['vehicle_id'] ?? '')] ?? [];
                     $vn = trim((string)($vehicle['registration_number'] ?? ''));
                     $vn = $vn !== '' ? $vn : '—';
-                    echo '<tr><td><strong>' . h($p['invoice_number']) . '</strong></td><td>' . h($vn) . '</td><td>' . h($sups[(string)$p['supplier_id']]['name'] ?? '—') . '</td><td>' . h($p['purchase_date']) . '</td><td>' . number_format((float)$p['gross_kg'], 0) . ' kg</td><td>' . h(money($p['transport_rent'])) . ' / ' . h(money($p['transport_rent_paid'] ?? 0)) . '</td></tr>';
+                    echo '<tr><td>' . $transporterTripSerial++ . '</td><td>' . h($p['purchase_date']) . '</td><td><strong>' . h($p['invoice_number']) . '</strong></td><td>' . h($vn) . '</td><td>' . h($sups[(string)$p['supplier_id']]['name'] ?? '—') . '</td><td>' . number_format((float)$p['gross_kg'], 0) . ' kg</td><td>' . h(money($p['transport_rent'])) . ' / ' . h(money($p['transport_rent_paid'] ?? 0)) . '</td></tr>';
                 }
                 foreach ($vGana as $gp) {
                     $purchaseVehicleRows = $ganaVehicleBreakdowns[(string)($gp['id'] ?? '')] ?? [];
@@ -695,20 +790,26 @@ function openSupplierPay(data) {
                         $paidByMillNote = !empty($breakdown['transport_paid_by_mill'])
                             ? '<small style="display:block;font-weight:700">Paid by mill</small>'
                             : '';
-                        echo '<tr><td><strong>' . h($gp['invoice_number']) . '</strong></td><td>' . h($vn) . '</td><td>' . h($purchaseNote !== '' ? $purchaseNote : '—') . '</td><td>' . h($gp['purchase_date']) . '</td><td>' . number_format((float)$breakdown['gross_kg'], 0) . ' kg</td><td>' . h(money($breakdown['transport_rent'] ?? 0)) . ' / ' . h(money($breakdown['transport_rent_paid'] ?? 0)) . $paidByMillNote . '</td></tr>';
+                        $supplierShortfall = $getAppliedSupplierTransportShortfall($breakdown);
+                        $rentPaidDisplay = '<strong>' . h(money($breakdown['transport_rent_paid'] ?? 0)) . '</strong>';
+                        if ($supplierShortfall > 0.009) {
+                            $rentPaidDisplay .= ' + ' . $getSupplierShortfallLink($breakdown, $supplierShortfall);
+                        }
+                        echo '<tr><td>' . $transporterTripSerial++ . '</td><td>' . h($gp['purchase_date']) . '</td><td><strong>' . h($gp['invoice_number']) . '</strong></td><td>' . h($vn) . '</td><td>' . h($purchaseNote !== '' ? $purchaseNote : '—') . '</td><td>' . number_format((float)$breakdown['gross_kg'], 0) . ' kg</td><td>' . h(money($breakdown['transport_rent'] ?? 0)) . ' / ' . $rentPaidDisplay . $paidByMillNote . '</td></tr>';
                     }
                 }
-                if (empty($vPur) && empty($vGana)) echo '<tr><td colspan="6" style="text-align:center;color:var(--muted)">No transport trips recorded yet.</td></tr>';
+                if (empty($vPur) && empty($vGana)) echo '<tr><td colspan="7" style="text-align:center;color:var(--muted)">No transport trips recorded yet.</td></tr>';
                 echo '</tbody></table></div></section>';
 
-                echo '<section class="panel transporter-ledger-print transporter-payment-print"><h3>Transport Payments</h3><div class="table-wrap"><table><thead><tr><th>Date</th><th>Vehicle</th><th>Note</th><th>Paid</th></tr></thead><tbody>';
+                $transporterPaymentSerial = 1;
+                echo '<section class="panel transporter-ledger-print transporter-payment-print"><h3>Transport Payments</h3><div class="table-wrap"><table><thead><tr><th>#</th><th>Date</th><th>Vehicle</th><th>Note</th><th>Paid</th></tr></thead><tbody>';
                 foreach ($vPays as $pay) {
                     $payVehicle = (($pay['party_type'] ?? '') === 'vehicle') ? (CsvStore::find('vehicles', (string)($pay['party_id'] ?? '')) ?? []) : [];
                     $payVehicleText = trim((string)($payVehicle['registration_number'] ?? ''));
                     $paymentNote = trim((string)($pay['note'] ?? ''));
-                    echo '<tr><td>' . h($pay['payment_date']) . '</td><td>' . h($payVehicleText !== '' ? $payVehicleText : '—') . '</td><td>' . h($paymentNote !== '' ? $paymentNote : '—') . '</td><td><strong>-' . h(money($pay['amount'])) . '</strong></td></tr>';
+                    echo '<tr><td>' . $transporterPaymentSerial++ . '</td><td>' . h($pay['payment_date']) . '</td><td>' . h($payVehicleText !== '' ? $payVehicleText : '—') . '</td><td>' . h($paymentNote !== '' ? $paymentNote : '—') . '</td><td><strong>-' . h(money($pay['amount'])) . '</strong></td></tr>';
                 }
-                if (empty($vPays)) echo '<tr><td colspan="4" style="text-align:center;color:var(--muted)">No transport payments recorded yet.</td></tr>';
+                if (empty($vPays)) echo '<tr><td colspan="5" style="text-align:center;color:var(--muted)">No transport payments recorded yet.</td></tr>';
                 echo '</tbody></table></div></section>';
 
                 $activeTVehicles = array_values(array_filter($tVehs, fn($tv) => (string)($tv['active'] ?? '1') !== '0'));
@@ -716,9 +817,10 @@ function openSupplierPay(data) {
                 if (empty($activeTVehicles)) {
                     echo '<div class="empty-state">No vehicles are recorded under this transporter yet. Add the vehicle from the Gana Purchase screen.</div>';
                 } else {
-                    echo '<div class="table-wrap"><table><thead><tr><th>Vehicle Number</th><th>Notes</th><th class="no-print">Actions</th></tr></thead><tbody>';
+                    $transporterVehicleSerial = 1;
+                    echo '<div class="table-wrap"><table><thead><tr><th>#</th><th>Vehicle Number</th><th>Notes</th><th class="no-print">Actions</th></tr></thead><tbody>';
                     foreach ($activeTVehicles as $tv) {
-                        echo '<tr><td><span class="badge gray">' . h($tv['registration_number'] ?: 'No Number') . '</span></td><td>' . h($tv['description'] ?: '—') . '</td>';
+                        echo '<tr><td>' . $transporterVehicleSerial++ . '</td><td><span class="badge gray">' . h($tv['registration_number'] ?: 'No Number') . '</span></td><td>' . h($tv['description'] ?: '—') . '</td>';
                         echo '<td class="no-print" style="display:flex;gap:6px">';
                         $tvStats = Services::getAllVehicleStats()[(string)$tv['id']] ?? null;
                         $tvBalance = $tvStats ? (float)$tvStats['balance'] : 0.0;

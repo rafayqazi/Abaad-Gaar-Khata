@@ -97,6 +97,9 @@ Important: route matching is based on `REQUEST_URI` after removing `SCRIPT_NAME`
 
 Navigation entries must be kept consistent with `Layout::navGroups()` and the corresponding route handler. The active route may have aliases (for example POS Flour/Sales).
 
+Supplier-paid Gana transport shortfalls in the transporter ledger link to the relevant supplier/farmer ledger and highlight the matching Gana row; do not open a popup. Preserve this focused-ledger navigation when changing either ledger.
+In the mill's Deliveries & Entries table, omit the transporter column; when transport is paid by the mill, show the mill-paid amount beneath the Yes badge.
+
 ## 5. Layout and frontend conventions
 
 - `Layout::start()` and `Layout::end()` wrap authenticated application pages.
@@ -225,7 +228,7 @@ Useful local PHP syntax command pattern on Windows/XAMPP:
 - Do not overwrite unrelated dirty changes.
 - Include the required Copilot co-author trailer only for commits explicitly requested.
 - If requirements are ambiguous for a significant design or behavior decision, ask; otherwise make reasonable assumptions consistent with existing patterns.
-- Update directly related documentation and this skill when reusable architecture changes.
+- Update this `SKILL.md` in the same task for every software change, recording a concise note about the change. Always update the relevant guidance when project structure, routes, storage/schema, shared helpers, integrations, deployment, or reusable behavior changes.
 
 ## 13. Known repository cautions
 

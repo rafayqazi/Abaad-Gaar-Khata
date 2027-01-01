@@ -844,6 +844,28 @@ final class Services
         return $received + 0.009 >= $bill ? 'Received' : 'Partial';
     }
 
+    public static function calculateGanaTransportAmounts(
+        float $netKg,
+        float $ratePerMann,
+        float $minimumWeightMann,
+        bool $paidByMill
+    ): array {
+        $actualMann = max(0.0, $netKg) / KG_PER_MANN;
+        $minimumWeightMann = max(0.0, $minimumWeightMann);
+        $ratePerMann = max(0.0, $ratePerMann);
+        $shortfallMann = max(0.0, $minimumWeightMann - $actualMann);
+        $shortfallPenalty = round($shortfallMann * $ratePerMann, 2);
+
+        return [
+            'rent' => round(max($actualMann, $minimumWeightMann) * $ratePerMann, 2),
+            'actual_mann' => $actualMann,
+            'shortfall_mann' => $shortfallMann,
+            'mill_rent' => $paidByMill ? round($actualMann * $ratePerMann, 2) : 0.0,
+            'shortfall_penalty' => $shortfallPenalty,
+            'supplier_penalty' => $shortfallPenalty,
+        ];
+    }
+
     public static function getGanaPurchaseVehicleBreakdowns(): array
     {
         $purchases = self::indexBy(CsvStore::read('gana_purchases'));

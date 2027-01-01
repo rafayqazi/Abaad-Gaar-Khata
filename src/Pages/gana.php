@@ -70,24 +70,36 @@ function syncGanaMillEntries(array $purchase, array $supplierRows): void
         $netKg = (float)($row['net_kg'] ?? 0);
         $supplierRate = (float)($row['rate_per_mann'] ?? 0);
         $rowByMill = (($row['transport_paid_by_mill'] ?? '0') === '1');
+        $transportAmounts = Services::calculateGanaTransportAmounts(
+            $netKg,
+            (float)($row['transport_rent_per_mann'] ?? 0),
+            (float)($row['transport_min_weight_mann'] ?? 0),
+            $rowByMill
+        );
         $transportShare = $rowByMill
-            ? 0.0
+            ? (float)$transportAmounts['mill_rent']
             : ((isset($row['transport_rent']) && $row['transport_rent'] !== '')
                 ? round((float)$row['transport_rent'], 2)
                 : ($index === array_key_last($allocatedRows)
                     ? round($transportRent - $transportAllocated, 2)
                     : round($totalNet > 0 ? $transportRent * ($netKg / $totalNet) : 0.0, 2)));
-        $transportAllocated += $transportShare;
+        if (!$rowByMill) {
+            $transportAllocated += $transportShare;
+        }
         $transportPaidShare = $rowByMill
-            ? 0.0
+            ? $transportShare
             : ((isset($row['transport_rent_paid']) && $row['transport_rent_paid'] !== '')
                 ? round((float)$row['transport_rent_paid'], 2)
                 : ($index === array_key_last($allocatedRows)
                     ? round($transportRentPaid - $transportPaidAllocated, 2)
                     : round($totalNet > 0 ? $transportRentPaid * ($netKg / $totalNet) : 0.0, 2)));
-        $transportPaidAllocated += $transportPaidShare;
+        if (!$rowByMill) {
+            $transportPaidAllocated += $transportPaidShare;
+        }
         $transportRemainingShare = max(0.0, round($transportShare - $transportPaidShare, 2));
-        $purchaseAmount = round(($netKg / KG_PER_MANN) * $supplierRate, 2);
+        $purchaseAmount = isset($row['amount']) && $row['amount'] !== ''
+            ? max(0.0, (float)$row['amount'])
+            : round(($netKg / KG_PER_MANN) * $supplierRate, 2);
         $millAmount = round(($netKg / KG_PER_MANN) * $millRate, 2);
         $supplierId = (string)($row['supplier_id'] ?? '');
         $supplierRowId = (string)($row['id'] ?? '');
@@ -229,7 +241,8 @@ function renderGanaPurchaseInvoice(array $purchase): void
     $companyLogo = trim((string)($settings['company_logo'] ?? ''));
     $millName = $mills[(string)($purchase['mill_id'] ?? '')]['name'] ?? '—';
     $transporterName = $transporters[(string)($purchase['transporter_id'] ?? '')]['name'] ?? '—';
-    $supplierTotal = (float)($purchase['total_amount'] ?? 0);
+    $supplierGrossTotal = (float)($purchase['total_amount'] ?? 0);
+    $supplierTotal = array_sum(array_map(fn($row) => (float)($row['amount'] ?? 0), $supplierRows));
     $supplierPaid = (float)($purchase['paid_amount'] ?? 0);
     $supplierBalance = max(0.0, $supplierTotal - $supplierPaid);
     $title = storeLabel('Gana Purchase Invoice', 'Cotton Purchase Invoice');
@@ -303,8 +316,8 @@ HTML;
     echo '</div></div></div><div class="invoice-title"><small>Parent Invoice</small><h1>' . h($title) . '</h1><strong>' . h($purchase['invoice_number'] ?? '') . '</strong></div></header>';
     echo '<div class="parent-summary"><strong>Parent invoice: ' . h($purchase['invoice_number'] ?? '') . '</strong><span>Includes ' . count($supplierRows) . ' child vehicle ' . (count($supplierRows) === 1 ? 'entry' : 'entries') . '</span></div>';
     echo '<section class="meta-grid"><div class="meta-card"><small>Purchase Date</small><strong>' . h($purchase['purchase_date'] ?? '') . '</strong></div><div class="meta-card"><small>Mill / Destination</small><strong>' . h($millName) . '</strong></div><div class="meta-card"><small>Transporter</small><strong>' . h($transporterName) . '</strong></div><div class="meta-card"><small>Status</small><strong>' . h($purchase['status'] ?? 'Active') . '</strong></div></section>';
-    echo '<section class="totals-grid"><div class="total-card"><small>Parent Net Quantity</small><strong>' . h(formatMannKg((float)($purchase['total_net_kg'] ?? 0))) . '</strong></div><div class="total-card"><small>Supplier Bill</small><strong>' . h(money($supplierTotal)) . '</strong><span class="muted">Paid ' . h(money($supplierPaid)) . ' · Balance ' . h(money($supplierBalance)) . '</span></div><div class="total-card"><small>Mill Bill</small><strong>' . h(money($millTotal)) . '</strong></div><div class="total-card"><small>Transport Rent / Paid</small><strong>' . h(money($purchase['transport_rent'] ?? 0)) . '</strong><span class="muted">Paid ' . h(money($purchase['transport_rent_paid'] ?? 0)) . '</span></div></section>';
-    echo '</section><section class="invoice-details"><div class="section-heading"><h2>Child Vehicle Details</h2><span>All rows belong to parent invoice ' . h($purchase['invoice_number'] ?? '') . '</span></div><div class="table-wrap"><table><thead><tr><th>#</th><th>Supplier</th><th>Vehicle</th><th>Net Quantity</th><th>Supplier Rate</th><th>Supplier Bill</th><th>Mill Rate</th><th>Mill Bill</th><th>Transport</th></tr></thead><tbody>';
+    echo '<section class="totals-grid"><div class="total-card"><small>Parent Net Quantity</small><strong>' . h(formatMannKg((float)($purchase['total_net_kg'] ?? 0))) . '</strong></div><div class="total-card"><small>Supplier Payable</small><strong>' . h(money($supplierTotal)) . '</strong><span class="muted">Gross Bill ' . h(money($supplierGrossTotal)) . ' · Paid ' . h(money($supplierPaid)) . ' · Balance ' . h(money($supplierBalance)) . '</span></div><div class="total-card"><small>Mill Bill</small><strong>' . h(money($millTotal)) . '</strong></div><div class="total-card"><small>Transport Rent / Paid</small><strong>' . h(money($purchase['transport_rent'] ?? 0)) . '</strong><span class="muted">Paid ' . h(money($purchase['transport_rent_paid'] ?? 0)) . '</span></div></section>';
+    echo '</section><section class="invoice-details"><div class="section-heading"><h2>Child Vehicle Details</h2><span>All rows belong to parent invoice ' . h($purchase['invoice_number'] ?? '') . '</span></div><div class="table-wrap"><table><thead><tr><th>#</th><th>Supplier</th><th>Vehicle</th><th>Net Quantity</th><th>Supplier Rate</th><th>Supplier Payable</th><th>Mill Rate</th><th>Mill Bill</th><th>Transport</th></tr></thead><tbody>';
     $supplierAmountTotal = 0.0;
     $millAmountTotal = 0.0;
     foreach ($supplierRows as $index => $row) {
@@ -315,6 +328,7 @@ HTML;
         $vehicleNumber = trim((string)($vehicle['registration_number'] ?? ''));
         $netKg = (float)($row['net_kg'] ?? $row['gross_kg'] ?? 0);
         $supplierAmount = (float)($row['amount'] ?? 0);
+        $supplierGrossBill = round(($netKg / KG_PER_MANN) * (float)($row['rate_per_mann'] ?? 0), 2);
         $millRate = (float)($row['mill_rate_per_mann'] ?? 0);
         $supplierRowId = (string)($row['id'] ?? '');
         $millEntry = $millEntriesBySupplierRow[$supplierRowId] ?? null;
@@ -322,12 +336,25 @@ HTML;
             ? (float)($millEntry['mill_amount'] ?? 0)
             : round(($netKg / KG_PER_MANN) * $millRate, 2);
         $transportByMill = (string)($row['transport_paid_by_mill'] ?? $purchase['transport_paid_by_mill'] ?? '0') === '1';
+        $transportAmounts = Services::calculateGanaTransportAmounts(
+            $netKg,
+            (float)($row['transport_rent_per_mann'] ?? 0),
+            (float)($row['transport_min_weight_mann'] ?? 0),
+            $transportByMill
+        );
+        $appliedShortfallPenalty = min(
+            (float)$transportAmounts['supplier_penalty'],
+            max(0.0, round($supplierGrossBill - $supplierAmount, 2))
+        );
         $transportText = $transportByMill
-            ? '<span class="paid-by-mill">Paid by Mill</span>'
+            ? '<span class="paid-by-mill">Mill paid actual load: ' . h(money($transportAmounts['mill_rent'])) . '</span>'
+                . ($appliedShortfallPenalty > 0.009
+                    ? '<span class="muted">Supplier shortfall: ' . h(money($appliedShortfallPenalty)) . '</span>'
+                    : '')
             : h(money($row['transport_rent'] ?? 0)) . '<span class="muted">Paid ' . h(money($row['transport_rent_paid'] ?? 0)) . '</span>';
         $supplierAmountTotal += $supplierAmount;
         $millAmountTotal += $millAmount;
-        echo '<tr><td class="row-no">' . str_pad((string)($index + 1), 2, '0', STR_PAD_LEFT) . '</td><td><span class="supplier-name">' . h($supplierName) . '</span></td><td><span class="muted">' . h($vehicleNumber !== '' ? $vehicleNumber : 'Vehicle number not set') . '</span></td><td>' . h(formatMannKg($netKg)) . '</td><td>' . h(money($row['rate_per_mann'] ?? 0)) . '</td><td><strong>' . h(money($supplierAmount)) . '</strong></td><td>' . h(money($millRate)) . '</td><td><strong>' . h(money($millAmount)) . '</strong></td><td>' . $transportText . '</td></tr>';
+        echo '<tr><td class="row-no">' . str_pad((string)($index + 1), 2, '0', STR_PAD_LEFT) . '</td><td><span class="supplier-name">' . h($supplierName) . '</span></td><td><span class="muted">' . h($vehicleNumber !== '' ? $vehicleNumber : 'Vehicle number not set') . '</span></td><td>' . h(formatMannKg($netKg)) . '</td><td>' . h(money($row['rate_per_mann'] ?? 0)) . '</td><td><strong>' . h(money($supplierAmount)) . '</strong><span class="muted">Gross ' . h(money($supplierGrossBill)) . ' · Shortfall deducted ' . h(money($appliedShortfallPenalty)) . '</span></td><td>' . h(money($millRate)) . '</td><td><strong>' . h(money($millAmount)) . '</strong></td><td>' . $transportText . '</td></tr>';
     }
     echo '</tbody><tfoot><tr><td colspan="3">Parent invoice totals</td><td>' . h(formatMannKg((float)($purchase['total_net_kg'] ?? 0))) . '</td><td></td><td>' . h(money($supplierTotal > 0 ? $supplierTotal : $supplierAmountTotal)) . '</td><td></td><td>' . h(money($millTotal > 0 ? $millTotal : $millAmountTotal)) . '</td><td>' . h(money($purchase['transport_rent'] ?? 0)) . '</td></tr></tfoot></table></div></section>';
     echo '<p class="urdu-note" dir="rtl" lang="ur">یہ انوائس سافٹ ویئر کے ذریعے تیار کی گئی ہے۔ اس میں غلطی ممکن ہے، براہِ کرم ادائیگی یا ریکارڈ سے پہلے تفصیلات کی تصدیق کر لیں۔</p>';
@@ -576,23 +603,26 @@ function handleGanaRoutes(string $route): bool
                 if (empty($mEntries)) {
                     echo '<div class="empty-state">No entries assigned to this mill yet. Select this mill when creating a Gana Purchase.</div>';
                 } else {
-                    echo '<div class="table-wrap"><table class="mill-ledger-table"><thead><tr><th>Date</th><th>Invoice</th><th>Transporter</th><th>Vehicle Number</th><th>Paid by Mill</th><th>Net KG</th><th>Katoti</th><th>Rate/Mann</th><th>Mill Bill</th><th>Received</th><th>Status</th><th class="no-print">Actions</th></tr></thead><tbody>';
+                    echo '<div class="table-wrap"><table class="mill-ledger-table"><thead><tr><th>Date</th><th>Invoice</th><th>Vehicle Number</th><th>Paid by Mill</th><th>Net KG</th><th>Katoti</th><th>Rate/Mann</th><th>Mill Bill</th><th>Received</th><th>Status</th><th class="no-print">Actions</th></tr></thead><tbody>';
                     foreach (array_reverse($mEntries) as $entry) {
                         $purchase = $purchasesMap[(string)($entry['gana_purchase_id'] ?? '')] ?? [];
                         $invNo = $purchase['invoice_number'] ?? '—';
-                        $trName = $transporters[(string)($entry['transporter_id'] ?? '')]['name'] ?? '—';
                         $vehRow = $vehicles[(string)($entry['vehicle_id'] ?? '')] ?? null;
                         $vehNo = trim((string)($vehRow['registration_number'] ?? ''));
                         $vehicleLabel = $vehNo;
                         $purchaseSupplier = $purchaseSuppliersMap[(string)($entry['gana_purchase_supplier_id'] ?? '')] ?? [];
                         $transportPaidByMill = (string)($purchaseSupplier['transport_paid_by_mill'] ?? $purchase['transport_paid_by_mill'] ?? '0') === '1';
+                        $paidByMillCell = '<span class="badge ' . ($transportPaidByMill ? 'green' : 'amber') . '">' . ($transportPaidByMill ? 'Yes' : 'No') . '</span>';
+                        if ($transportPaidByMill) {
+                            $paidByMillCell .= '<small style="display:block;margin-top:4px;color:var(--emerald);font-weight:600">' . h(money($entry['transport_rent_paid_share'] ?? 0)) . '</small>';
+                        }
                         $eJson = h(json_encode($entry, JSON_UNESCAPED_UNICODE));
                         $ganaPurchaseHref = 'gana-purchase?' . http_build_query([
                             'focus_purchase' => (string)($entry['gana_purchase_id'] ?? ''),
                             'focus_vehicle' => (string)($entry['vehicle_id'] ?? ''),
                             'focus_supplier_row' => (string)($entry['gana_purchase_supplier_id'] ?? ''),
                         ]);
-                        echo '<tr><td>' . h($entry['sale_date']) . '</td><td><strong>' . h($invNo) . '</strong></td><td>' . h($trName) . '</td><td>' . h($vehicleLabel !== '' ? $vehicleLabel : '—') . '</td><td><span class="badge ' . ($transportPaidByMill ? 'green' : 'amber') . '">' . ($transportPaidByMill ? 'Yes' : 'No') . '</span></td><td>' . h(number_format((float)$entry['net_kg'], 2) . ' KG') . '</td><td>' . h(number_format((float)$entry['katoti_kg'], 2) . ' KG') . '</td><td>' . h(money($entry['mill_rate_per_mann'])) . '</td><td><strong>' . h(money($entry['mill_amount'])) . '</strong></td><td>' . h(money($entry['received_amount'])) . '</td><td><span class="badge ' . ((float)$entry['received_amount'] >= (float)$entry['mill_amount'] ? 'green' : 'amber') . '">' . h($entry['status']) . '</span></td>';
+                        echo '<tr><td>' . h($entry['sale_date']) . '</td><td><strong>' . h($invNo) . '</strong></td><td>' . h($vehicleLabel !== '' ? $vehicleLabel : '—') . '</td><td>' . $paidByMillCell . '</td><td>' . h(number_format((float)$entry['net_kg'], 2) . ' KG') . '</td><td>' . h(number_format((float)$entry['katoti_kg'], 2) . ' KG') . '</td><td>' . h(money($entry['mill_rate_per_mann'])) . '</td><td><strong>' . h(money($entry['mill_amount'])) . '</strong></td><td>' . h(money($entry['received_amount'])) . '</td><td><span class="badge ' . ((float)$entry['received_amount'] >= (float)$entry['mill_amount'] ? 'green' : 'amber') . '">' . h($entry['status']) . '</span></td>';
                         if (!empty($entry['gana_purchase_id'])) {
                             echo '<td class="no-print"><a href="' . h($ganaPurchaseHref) . '" class="btn-icon" title="Open this vehicle entry in Gana Purchase">' . Layout::icon('edit', 14) . '</a></td></tr>';
                         } else {
@@ -802,6 +832,7 @@ function openMillEdit(m){document.getElementById("millModalTitle").textContent="
                 $rowPendDescs = $_POST['row_pending_vehicle_description'] ?? [];
                 $rowPaidByMills = $_POST['row_transport_paid_by_mill'] ?? [];
                 $rowRentPerManns = $_POST['row_transport_rent_per_mann'] ?? [];
+                $rowMinWeightManns = $_POST['row_transport_min_weight_mann'] ?? [];
                 $rowRentPaids = $_POST['row_transport_rent_paid'] ?? [];
                 $rowRecordIds = $_POST['row_record_id'] ?? [];
                 $rowMillReceiveds = $_POST['row_mill_received'] ?? [];
@@ -861,7 +892,16 @@ function openMillEdit(m){document.getElementById("millModalTitle").textContent="
                     $rowByMill = (($rowPaidByMills[$i] ?? '0') === '1');
                     if (!$rowByMill) $allPaidByMill = false;
                     $rowRentPerMann = max(0.0, (float)($rowRentPerManns[$i] ?? 0));
-                    $rowRent = round(($nkg / KG_PER_MANN) * $rowRentPerMann, 2);
+                    $rowMinWeightMann = max(0.0, (float)($rowMinWeightManns[$i] ?? 0));
+                    $transportAmounts = Services::calculateGanaTransportAmounts(
+                        $nkg,
+                        $rowRentPerMann,
+                        $rowMinWeightMann,
+                        $rowByMill
+                    );
+                    $rowRent = $transportAmounts['rent'];
+                    $rowPenalty = $transportAmounts['supplier_penalty'];
+                    $rowPayable = max(0.0, round($amt - $rowPenalty, 2));
                     $rowRentPaid = $rowByMill ? 0.0 : max(0.0, (float)($rowRentPaids[$i] ?? 0));
                     if (!$rowByMill && $rowRentPaid > $rowRent + 0.009) {
                         setFlash('Row ' . ($i + 1) . ': Transport Rent Paid cannot exceed calculated rent of Rs. ' . number_format($rowRent, 2) . '.', 'error');
@@ -880,8 +920,8 @@ function openMillEdit(m){document.getElementById("millModalTitle").textContent="
                     $pd = $oldRow && (string)($oldRow['supplier_id'] ?? '') === $sid
                         ? max(0.0, (float)($oldRow['paid_amount'] ?? 0))
                         : 0.0;
-                    if ($pd > $amt + 0.009) {
-                        setFlash('Row ' . ($i + 1) . ': the updated supplier bill cannot be less than the amount already paid.', 'error');
+                    if ($pd > $rowPayable + 0.009) {
+                        setFlash('Row ' . ($i + 1) . ': the updated supplier payable after transport deduction cannot be less than the amount already paid.', 'error');
                         redirect('gana-purchase');
                     }
                     $rows[] = [
@@ -896,11 +936,12 @@ function openMillEdit(m){document.getElementById("millModalTitle").textContent="
                         'net_kg' => (string)$nkg,
                         'rate_per_mann' => (string)$rate,
                         'mill_rate_per_mann' => (string)$millRate,
-                        'amount' => (string)$amt,
+                        'amount' => (string)$rowPayable,
                         'paid_amount' => (string)$pd,
-                        'remaining_amount' => (string)max(0.0, $amt - $pd),
+                        'remaining_amount' => (string)max(0.0, $rowPayable - $pd),
                         'transport_paid_by_mill' => $rowByMill ? '1' : '0',
                         'transport_rent_per_mann' => (string)$rowRentPerMann,
+                        'transport_min_weight_mann' => (string)$rowMinWeightMann,
                         'transport_rent' => (string)$rowRent,
                         'transport_rent_paid' => (string)$rowRentPaid,
                         'status' => 'Active',
@@ -1097,6 +1138,7 @@ function openMillEdit(m){document.getElementById("millModalTitle").textContent="
             $rowPendDescs = $_POST['row_pending_vehicle_description'] ?? [];
             $rowPaidByMills = $_POST['row_transport_paid_by_mill'] ?? [];
             $rowRentPerManns = $_POST['row_transport_rent_per_mann'] ?? [];
+            $rowMinWeightManns = $_POST['row_transport_min_weight_mann'] ?? [];
             $rowRentPaids = $_POST['row_transport_rent_paid'] ?? [];
             $ganaProducts = array_values(array_filter(CsvStore::read('products'), fn($p) => ($p['category'] ?? '') === 'gana'));
             $ganaProdId = $ganaProducts[0]['id'] ?? '3';
@@ -1133,7 +1175,16 @@ function openMillEdit(m){document.getElementById("millModalTitle").textContent="
                 $rowByMill = (($rowPaidByMills[$i] ?? '0') === '1');
                 if (!$rowByMill) $allPaidByMill = false;
                 $rowRentPerMann = max(0.0, (float)($rowRentPerManns[$i] ?? 0));
-                $rowRent = round(($nkg / KG_PER_MANN) * $rowRentPerMann, 2);
+                $rowMinWeightMann = max(0.0, (float)($rowMinWeightManns[$i] ?? 0));
+                $transportAmounts = Services::calculateGanaTransportAmounts(
+                    $nkg,
+                    $rowRentPerMann,
+                    $rowMinWeightMann,
+                    $rowByMill
+                );
+                $rowRent = $transportAmounts['rent'];
+                $rowPenalty = $transportAmounts['supplier_penalty'];
+                $rowPayable = max(0.0, round($amt - $rowPenalty, 2));
                 $rowRentPaid = $rowByMill ? 0.0 : max(0.0, (float)($rowRentPaids[$i] ?? 0));
                 if (!$rowByMill && $rowRentPaid > $rowRent + 0.009) {
                     setFlash('Row ' . ($i + 1) . ': Transport Rent Paid cannot exceed calculated rent of Rs. ' . number_format($rowRent, 2) . '.', 'error');
@@ -1149,11 +1200,12 @@ function openMillEdit(m){document.getElementById("millModalTitle").textContent="
                     'net_kg' => (string)$nkg,
                     'rate_per_mann' => (string)$rate,
                     'mill_rate_per_mann' => (string)$millRate,
-                    'amount' => (string)$amt,
+                    'amount' => (string)$rowPayable,
                     'paid_amount' => (string)$pd,
-                    'remaining_amount' => (string)max(0.0, $amt - $pd),
+                    'remaining_amount' => (string)max(0.0, $rowPayable - $pd),
                     'transport_paid_by_mill' => $rowByMill ? '1' : '0',
                     'transport_rent_per_mann' => (string)$rowRentPerMann,
+                    'transport_min_weight_mann' => (string)$rowMinWeightMann,
                     'transport_rent' => (string)$rowRent,
                     'transport_rent_paid' => (string)$rowRentPaid,
                     'status' => 'Active',
@@ -1369,7 +1421,7 @@ function openMillEdit(m){document.getElementById("millModalTitle").textContent="
         if (empty($list)) {
             echo '<div class="empty-state">No Gana purchases recorded yet.</div>';
         } else {
-            echo '<div class="table-wrap"><table class="gana-purchase-table"><thead><tr><th>Invoice</th><th>Date</th><th>Mill</th><th>Transporter</th><th>Vehicle Number</th><th>Net Quantity</th><th>Total Bill</th><th>Status</th><th>Action</th></tr></thead><tbody>';
+            echo '<div class="table-wrap"><table class="gana-purchase-table"><thead><tr><th>Invoice</th><th>Date</th><th>Mill</th><th>Supplier</th><th>Transporter</th><th>Vehicle Number</th><th>Net Quantity</th><th>Total Bill</th><th>Status</th><th>Action</th></tr></thead><tbody>';
             $millBillBySupplierId = [];
             $millReceivedBySupplierId = [];
             foreach ($millEntries as $millEntry) {
@@ -1404,6 +1456,11 @@ function openMillEdit(m){document.getElementById("millModalTitle").textContent="
                 foreach ($purchaseVehicleRows as $breakdown) {
                     $vehicle = $vehicles[(string)($breakdown['vehicle_id'] ?? '')] ?? [];
                     $vehicleNumber = trim((string)($vehicle['registration_number'] ?? ''));
+                    $supplierNames = array_values(array_unique(array_filter(array_map(
+                        fn($supplierRow) => trim((string)($suppliers[(string)($supplierRow['supplier_id'] ?? '')]['name'] ?? '')),
+                        $breakdown['supplier_rows'] ?? []
+                    ))));
+                    $supplierName = empty($supplierNames) ? '—' : implode(', ', $supplierNames);
                     $vehicleBill = 0.0;
                     $supplierBill = 0.0;
                     foreach ($breakdown['supplier_rows'] as $supplierRow) {
@@ -1436,7 +1493,7 @@ function openMillEdit(m){document.getElementById("millModalTitle").textContent="
                     }
                     $childRowId = (string)($breakdown['supplier_row_id'] ?? $rowVehicleId);
                     $rowId = 'gana-purchase-row-' . (string)$r['id'] . '-child-' . $childRowId;
-                    echo '<tr id="' . h($rowId) . '" class="' . h($rowClass) . '" data-search-item><td><strong>' . h($r['invoice_number']) . '</strong>' . $rowRelation . '</td><td>' . h($r['purchase_date']) . '</td><td>' . h($millName) . '</td><td>' . h($trName ?: '—') . '</td><td>' . h($vehicleNumber !== '' ? $vehicleNumber : '—') . '</td><td>' . h(formatMannKg((float)$breakdown['net_kg'])) . '</td><td>' . h(money($displayBill)) . '</td><td><span class="badge ' . ($soldOut ? 'gray' : 'green') . '">' . h($r['status'] ?: 'Active') . '</span></td>';
+                    echo '<tr id="' . h($rowId) . '" class="' . h($rowClass) . '" data-search-item><td><strong>' . h($r['invoice_number']) . '</strong>' . $rowRelation . '</td><td>' . h($r['purchase_date']) . '</td><td>' . h($millName) . '</td><td>' . h($supplierName) . '</td><td>' . h($trName ?: '—') . '</td><td>' . h($vehicleNumber !== '' ? $vehicleNumber : '—') . '</td><td>' . h(formatMannKg((float)$breakdown['net_kg'])) . '</td><td>' . h(money($displayBill)) . '</td><td><span class="badge ' . ($soldOut ? 'gray' : 'green') . '">' . h($r['status'] ?: 'Active') . '</span></td>';
                     echo '<td>';
                     if ($firstVehicleRow) {
                         $printInvoiceHref = 'gana-purchase?' . http_build_query(['print_invoice' => (string)$r['id']]);
@@ -1691,9 +1748,10 @@ function buildGanaSupRowHtml(containerId, transporterSelectId, rowVehLabel) {
     `</div>` +
     `<div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:8px;padding-top:8px;border-top:1px dashed var(--border)">` +
     `<label style="width:125px;flex:0 0 auto"><span style="font-size:11.5px">Transport Rate (Per Mann)</span><input type="hidden" name="row_transport_rent_per_mann[]" value="0"><input type="number" step="0.01" min="0" class="row-rent-pm" value="0" style="padding:6px 10px;font-size:13px" oninput=\'updateGanaSummaries("` + containerId + `")\'></label>` +
-    `<label style="width:175px;flex:0 0 auto"><span class="row-paid-label" style="font-size:11.5px">Rent Paid — Total: Rs. 0</span><input type="hidden" name="row_transport_rent_paid[]" value="0"><input type="number" step="0.01" min="0" class="row-rent-paid" value="0" disabled style="padding:6px 10px;font-size:13px" oninput=\'updateGanaSummaries("` + containerId + `")\'></label>` +
+    `<label style="width:165px;flex:0 0 auto"><span style="font-size:11.5px">Minimum Vehicle Weight (Mann)</span><input type="number" step="0.01" min="0" name="row_transport_min_weight_mann[]" class="row-min-weight" value="0" style="padding:6px 10px;font-size:13px" oninput=\'updateGanaSummaries("` + containerId + `")\'></label>` +
+    `<label style="width:260px;flex:1 1 260px"><span class="row-paid-label" style="font-size:11.5px">Transport Rent Total: Rs. 0</span><input type="hidden" name="row_transport_rent_paid[]" value="0"><input type="number" step="0.01" min="0" class="row-rent-paid" value="0" disabled style="padding:6px 10px;font-size:13px" oninput=\'updateGanaSummaries("` + containerId + `")\'><small class="row-rent-breakdown" style="display:block;font-size:10.5px;line-height:1.35;margin-top:3px"></small></label>` +
     millReceivedField +
-    `<small class="row-full-wrap" style="display:inline-flex;align-items:center;gap:6px;padding-top:16px;font-size:12px;font-weight:600;cursor:pointer;white-space:nowrap"><input type="checkbox" class="row-rent-full" onchange=\'updateGanaSummaries("` + containerId + `")\' style="width:auto;margin:0"> Pay in Full</small>` +
+    `<small class="row-full-wrap" style="display:inline-flex;align-items:center;gap:6px;padding-top:16px;font-size:12px;font-weight:600;cursor:pointer;white-space:nowrap"><input type="checkbox" class="row-rent-full" onchange=\'updateGanaSummaries("` + containerId + `")\' style="width:auto;margin:0"> Pay My Share in Full</small>` +
     `<small class="row-rent-warn" style="color:#b91c1c;font-size:11.5px;padding-top:16px"></small>` +
     `<div style="margin-left:auto;padding-top:10px"><input type="hidden" name="row_transport_paid_by_mill[]" value="0"><button type="button" class="mill-transport-btn row-by-mill-btn" aria-pressed="false" onclick=\'toggleRowTransportByMill(this, "` + containerId + `")\'><span>Transport Paid By Mill</span><span class="mt-track"><span class="mt-knob"><svg viewBox="0 0 16 16"><polyline points="3.5 8.5 6.5 11.5 12.5 4.5"></polyline></svg></span></span></button></div>` +
     `</div>` +
@@ -1731,7 +1789,7 @@ function updateGanaSummaries(containerId) {
   var rows = Array.prototype.slice.call(container.children);
   var isEdit = containerId === "ganaEditSupRows";
   var totalNet = 0, totalBill = 0, totalPayable = 0, totalMillSale = 0, totalEstimatedProfit = 0;
-  var totalTransport = 0, totalTransportPaid = 0;
+  var totalTransport = 0, totalTransportPaid = 0, totalMillTransportPaid = 0;
 
   rows.forEach(function(row) {
     var kgEl = row.querySelector("[name=\"row_kg[]\"]");
@@ -1741,11 +1799,13 @@ function updateGanaSummaries(containerId) {
     var byMillBtn = row.querySelector(".row-by-mill-btn");
     var rentPmEl = row.querySelector(".row-rent-pm");
     var rentPmHid = row.querySelector(\'input[name="row_transport_rent_per_mann[]"]\');
+    var minWeightEl = row.querySelector(".row-min-weight");
     var rentPaidEl = row.querySelector(".row-rent-paid");
     var rentPaidHid = row.querySelector(\'input[name="row_transport_rent_paid[]"]\');
     var rentFullChk = row.querySelector(".row-rent-full");
     var rentFullWrap = row.querySelector(".row-full-wrap");
     var paidLabel = row.querySelector(".row-paid-label");
+    var rentBreakdown = row.querySelector(".row-rent-breakdown");
     var warnEl = row.querySelector(".row-rent-warn");
     var millReceivedEl = row.querySelector(".row-mill-received");
 
@@ -1772,9 +1832,14 @@ function updateGanaSummaries(containerId) {
     var rate = parseFloat(rateEl ? rateEl.value : 0) || 0;
     var millRate = parseFloat(millRateEl ? millRateEl.value : 0) || 0;
     var rentPerMann = parseFloat(rentPmEl ? rentPmEl.value : 0) || 0;
-    var rowTransport = (net / 40) * rentPerMann;
+    var minimumWeightMann = Math.max(0, parseFloat(minWeightEl ? minWeightEl.value : 0) || 0);
+    var actualMann = net / 40;
+    var rowTransport = Math.max(actualMann, minimumWeightMann) * rentPerMann;
+    var myTransportShare = actualMann * rentPerMann;
+    var shortfallPenalty = Math.max(0, minimumWeightMann - actualMann) * rentPerMann;
+    var supplierPenalty = shortfallPenalty;
     if (!paidByMill && rentFullChk && rentFullChk.checked && rentPaidEl) {
-      rentPaidEl.value = rowTransport > 0 ? rowTransport.toFixed(2) : "0";
+      rentPaidEl.value = myTransportShare > 0 ? myTransportShare.toFixed(2) : "0";
     }
     if (rentPaidEl) {
       rentPaidEl.disabled = paidByMill || !(rentPerMann > 0);
@@ -1786,7 +1851,18 @@ function updateGanaSummaries(containerId) {
     if (rentPaidHid) rentPaidHid.value = rowPaid.toString();
 
     if (paidLabel) {
-      paidLabel.textContent = "Rent Paid — Total: Rs. " + rowTransport.toLocaleString(undefined,{maximumFractionDigits:2});
+      paidLabel.innerHTML = "Transport Rent Total: <strong>Rs. " + rowTransport.toLocaleString(undefined,{maximumFractionDigits:2}) + "</strong>";
+    }
+    if (rentBreakdown) {
+      if (paidByMill) {
+        rentBreakdown.innerHTML = "Mill pays actual load: <strong>Rs. " + myTransportShare.toLocaleString(undefined,{maximumFractionDigits:2}) + "</strong>" +
+          (shortfallPenalty > 0
+            ? " <span style=\"color:#b91c1c;font-weight:600\">Supplier shortfall: Rs. " + shortfallPenalty.toLocaleString(undefined,{maximumFractionDigits:2}) + " (deducted from supplier payable)</span>"
+            : "");
+      } else {
+        rentBreakdown.innerHTML = "Your share: <strong>Rs. " + myTransportShare.toLocaleString(undefined,{maximumFractionDigits:2}) + "</strong>" +
+          " <span style=\"color:#b91c1c;font-weight:600\">Supplier shortfall: Rs. " + shortfallPenalty.toLocaleString(undefined,{maximumFractionDigits:2}) + " (deducted from supplier payable)</span>";
+      }
     }
     if (rentPaidEl) {
       if (!paidByMill && rowPaid > rowTransport + 0.009) {
@@ -1799,33 +1875,38 @@ function updateGanaSummaries(containerId) {
     }
 
     var bill = net / 40 * rate;
-    var payable = Math.max(0, bill);
+    var payable = Math.max(0, bill - supplierPenalty);
     var millSale = net / 40 * millRate;
     if (millReceivedEl) {
       var millReceived = parseFloat(millReceivedEl.value) || 0;
       millReceivedEl.max = millSale.toFixed(2);
       millReceivedEl.setCustomValidity(millReceived > millSale + 0.009 ? "Mill received amount cannot exceed the mill bill of Rs. " + millSale.toLocaleString(undefined,{maximumFractionDigits:2}) : "");
     }
-    var effectiveTransport = paidByMill ? 0 : rowTransport;
-    var estimatedProfit = millSale - bill - effectiveTransport;
+    var effectiveTransport = paidByMill ? myTransportShare : rowTransport;
+    var transportForBalance = paidByMill ? 0 : rowTransport;
+    var estimatedProfit = millSale - payable - effectiveTransport;
     totalNet += net;
     totalBill += bill;
     totalPayable += payable;
     totalMillSale += millSale;
-    totalTransport += effectiveTransport;
+    totalTransport += transportForBalance;
     totalTransportPaid += rowPaid;
+    totalMillTransportPaid += paidByMill ? myTransportShare : 0;
     totalEstimatedProfit += estimatedProfit;
 
     var summary = row.querySelector(".gana-row-summary");
     if (summary) {
-      var tLabel = paidByMill ? ("Rs. " + rowTransport.toLocaleString(undefined,{maximumFractionDigits:2}) + " (Paid by Mill)") : ("Rs. " + rowTransport.toLocaleString(undefined,{maximumFractionDigits:2}) + " (Paid: Rs. " + rowPaid.toLocaleString(undefined,{maximumFractionDigits:2}) + ")");
-      summary.innerHTML = "Gross: " + gross.toFixed(2) + " KG &nbsp; | &nbsp; Net: " + net.toFixed(2) + " KG &nbsp; | &nbsp; Bill: Rs. " + bill.toLocaleString(undefined,{maximumFractionDigits:2}) + " &nbsp; | &nbsp; Mill: Rs. " + millSale.toLocaleString(undefined,{maximumFractionDigits:2}) + " &nbsp; | &nbsp; Transport: " + tLabel + " &nbsp; | &nbsp; <strong>Payable: Rs. " + payable.toLocaleString(undefined,{maximumFractionDigits:2}) + "</strong> &nbsp; | &nbsp; Profit: Rs. " + estimatedProfit.toLocaleString(undefined,{maximumFractionDigits:2});
+      var tLabel = paidByMill
+        ? ("Mill paid actual Rs. " + myTransportShare.toLocaleString(undefined,{maximumFractionDigits:2}) + "; supplier shortfall Rs. " + shortfallPenalty.toLocaleString(undefined,{maximumFractionDigits:2}))
+        : ("Rs. " + rowTransport.toLocaleString(undefined,{maximumFractionDigits:2}) + " (Paid: Rs. " + rowPaid.toLocaleString(undefined,{maximumFractionDigits:2}) + ")");
+      var penaltyPayer = "Deducted from supplier";
+      summary.innerHTML = "Gross: " + gross.toFixed(2) + " KG &nbsp; | &nbsp; Net: " + net.toFixed(2) + " KG &nbsp; | &nbsp; Bill: Rs. " + bill.toLocaleString(undefined,{maximumFractionDigits:2}) + " &nbsp; | &nbsp; Min-weight penalty: Rs. " + shortfallPenalty.toLocaleString(undefined,{maximumFractionDigits:2}) + " (" + penaltyPayer + ") &nbsp; | &nbsp; Mill: Rs. " + millSale.toLocaleString(undefined,{maximumFractionDigits:2}) + " &nbsp; | &nbsp; Transport: " + tLabel + " &nbsp; | &nbsp; <strong>Payable: Rs. " + payable.toLocaleString(undefined,{maximumFractionDigits:2}) + "</strong> &nbsp; | &nbsp; Profit: Rs. " + estimatedProfit.toLocaleString(undefined,{maximumFractionDigits:2});
     }
   });
   var grand = document.getElementById(isEdit ? "ganaEditGrandSummary" : "ganaCreateGrandSummary");
   if (grand) {
     var transportBal = Math.max(0, totalTransport - totalTransportPaid);
-    grand.innerHTML = "<strong>Overall Net: " + totalNet.toFixed(2) + " KG (" + (totalNet/40).toFixed(2) + " Mann)</strong> &nbsp; | &nbsp; Supplier Bills: Rs. " + totalBill.toLocaleString(undefined,{maximumFractionDigits:2}) + " &nbsp; | &nbsp; Mill Sale: Rs. " + totalMillSale.toLocaleString(undefined,{maximumFractionDigits:2}) + " &nbsp; | &nbsp; Transport Rent: Rs. " + totalTransport.toLocaleString(undefined,{maximumFractionDigits:2}) + " (Paid: Rs. " + totalTransportPaid.toLocaleString(undefined,{maximumFractionDigits:2}) + ", Bal: Rs. " + transportBal.toLocaleString(undefined,{maximumFractionDigits:2}) + ") &nbsp; | &nbsp; <strong>Estimated Profit: Rs. " + totalEstimatedProfit.toLocaleString(undefined,{maximumFractionDigits:2}) + "</strong> &nbsp; | &nbsp; <strong>Total Payable: Rs. " + totalPayable.toLocaleString(undefined,{maximumFractionDigits:2}) + "</strong>";
+    grand.innerHTML = "<strong>Overall Net: " + totalNet.toFixed(2) + " KG (" + (totalNet/40).toFixed(2) + " Mann)</strong> &nbsp; | &nbsp; Supplier Bills: Rs. " + totalBill.toLocaleString(undefined,{maximumFractionDigits:2}) + " &nbsp; | &nbsp; Mill Sale: Rs. " + totalMillSale.toLocaleString(undefined,{maximumFractionDigits:2}) + " &nbsp; | &nbsp; Transport Rent: Rs. " + totalTransport.toLocaleString(undefined,{maximumFractionDigits:2}) + " (Paid: Rs. " + totalTransportPaid.toLocaleString(undefined,{maximumFractionDigits:2}) + ", Bal: Rs. " + transportBal.toLocaleString(undefined,{maximumFractionDigits:2}) + "; Mill-paid actual: Rs. " + totalMillTransportPaid.toLocaleString(undefined,{maximumFractionDigits:2}) + ") &nbsp; | &nbsp; <strong>Estimated Profit: Rs. " + totalEstimatedProfit.toLocaleString(undefined,{maximumFractionDigits:2}) + "</strong> &nbsp; | &nbsp; <strong>Total Payable: Rs. " + totalPayable.toLocaleString(undefined,{maximumFractionDigits:2}) + "</strong>";
   }
 }
 function addGanaEditSupRow(data, parentPurchase) {
@@ -1844,9 +1925,11 @@ function addGanaEditSupRow(data, parentPurchase) {
   d.querySelector(\'input[name="row_vehicle_id[]"]\').value = data.vehicle_id || "";
   var byMill = (data.transport_paid_by_mill !== undefined && data.transport_paid_by_mill !== "") ? data.transport_paid_by_mill : (parentPurchase.transport_paid_by_mill || "0");
   var rentPm = (data.transport_rent_per_mann !== undefined && data.transport_rent_per_mann !== "") ? data.transport_rent_per_mann : (parentPurchase.transport_rent_per_mann || "0");
+  var minWeightMann = data.transport_min_weight_mann || "0";
   var rentPd = (data.transport_rent_paid !== undefined && data.transport_rent_paid !== "") ? data.transport_rent_paid : "0";
   d.querySelector(\'input[name="row_transport_paid_by_mill[]"]\').value = byMill === "1" ? "1" : "0";
   d.querySelector(".row-rent-pm").value = rentPm || "0";
+  d.querySelector(".row-min-weight").value = minWeightMann;
   d.querySelector(".row-rent-paid").value = rentPd || "0";
   d.querySelector(\'input[name="row_kg[]"]\').value = data.gross_kg || "0";
   d.querySelector(\'input[name="row_mann[]"]\').value = +((parseFloat(d.querySelector(\'input[name="row_kg[]"]\').value) || 0) / 40).toFixed(2);

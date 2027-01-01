@@ -3,3 +3,24 @@ storage/csv/*.csv
 storage/csv_cotton/*.csv
 storage/**
 
+# Local environment variables and secrets
+.env
+.env.*
+!.env.example
+!.env.*.example
+.openrouter-pkce
+
+# Installed dependencies
+/node_modules/
+/vendor/
+
+# Local logs, temporary files, and OS metadata
+*.log
+*.tmp
+npm-debug.log*
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Local-only agent notes
+/antigravity skills.md
